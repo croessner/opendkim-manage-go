@@ -1,11 +1,18 @@
 package dkim2model
 
+// Transitional parsing of the retired mldsa44-ed25519-sha512 algorithm.
+//
+// No composite key is generated or newly published. This file keeps only the
+// strict decoding and private/public agreement proof of composite
+// credentials that an earlier release stored in LDAP, so a current
+// generation holding them can be loaded, observed, and replaced by an
+// RSA/Ed25519 successor through the algorithm-set campaign. Remove it once no
+// retained generation can contain composite credentials.
+
 import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/mldsa"
-	"crypto/rand"
-	"io"
 )
 
 const (
@@ -37,27 +44,6 @@ var compositePKCS8Prefix = []byte{
 var compositeSPKIPrefix = []byte{
 	0x30, 0x82, 0x05, 0x51, 0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06, 0x27,
 	0x03, 0x82, 0x05, 0x41, 0x00,
-}
-
-// GenerateCompositeKeyPair creates one mldsa44-ed25519-sha512 key from 64
-// bytes of random with its exact PKCS#8, SPKI, and raw DNS encodings.
-func GenerateCompositeKeyPair(random io.Reader) (*KeyPair, error) {
-	if random == nil {
-		random = rand.Reader
-	}
-	seeds := make([]byte, compositePrivateKeyBytes)
-	defer clear(seeds)
-	if _, err := io.ReadFull(random, seeds); err != nil {
-		return nil, ErrInvalid
-	}
-	raw, err := compositePublicFromSeeds(seeds)
-	if err != nil {
-		return nil, err
-	}
-	privateDER := append(bytes.Clone(compositePKCS8Prefix), seeds...)
-	defer clear(privateDER)
-	publicDER := append(bytes.Clone(compositeSPKIPrefix), raw...)
-	return NewKeyPair(AlgorithmMLDSA44Ed25519SHA512, privateDER, publicDER)
 }
 
 // compositePublicFromSeeds derives the raw 1344-byte composite public key

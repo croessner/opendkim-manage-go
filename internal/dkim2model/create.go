@@ -65,7 +65,8 @@ func ValidateCreateCandidateIntent(source, candidate *Generation, history Lineag
 	return bindings, nil
 }
 
-// validate rejects incomplete, duplicate, noncanonical, or over-budget create scope before inspecting keys.
+// validate rejects incomplete, duplicate, noncanonical, retired-algorithm, or
+// over-budget create scope before inspecting keys.
 func (i CreateCandidateIntent) validate() error {
 	if ValidateIdentifier(i.TenantID) != nil || !i.Use.SupportsNativeKeyCustody() ||
 		i.MaximumBindings <= 0 || len(i.Domains) == 0 || len(i.Domains) > i.MaximumBindings ||
@@ -84,7 +85,7 @@ func (i CreateCandidateIntent) validate() error {
 		seen[domain] = struct{}{}
 	}
 	for index, algorithm := range i.Algorithms {
-		if !algorithm.Known() || slices.Contains(i.Algorithms[:index], algorithm) ||
+		if !algorithm.Generatable() || slices.Contains(i.Algorithms[:index], algorithm) ||
 			algorithm == AlgorithmRSASHA256 && (i.RSABits < MinRSABits || i.RSABits > MaxRSABits || i.RSABits%8 != 0) {
 			return ErrInvalid
 		}

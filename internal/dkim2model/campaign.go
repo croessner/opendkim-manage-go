@@ -130,50 +130,55 @@ func ChangedActiveBindings(source, candidate *Generation, maximumBindings int) (
 }
 
 // campaignProfileUnchanged classifies one profile of a campaign successor.
-// An equal-cardinality profile must keep its exact algorithm set and is
-// unchanged only when every credential and key is identical. A larger
-// candidate set is an algorithm extension: it keeps every source algorithm,
-// stays within the per-profile bound, and binds every added credential to
-// fresh key material of the same tenant, domain, and use. A smaller set
-// would drop an algorithm and is always rejected.
+// A profile with the same algorithm set whose every credential and key is
+// identical is unchanged; it may still hold a retired credential. Any other
+// profile is a full replacement that must satisfy the shared successor rule:
+// only generatable algorithms, every generatable source algorithm survives,
+// only a retired algorithm may be dropped, and every added credential binds
+// fresh key material of the same tenant, domain, and use. The caller enforces
+// that no replaced selector, handle, or public key is reused.
 func campaignProfileUnchanged(source *Generation, sourceCredentials []Credential, candidate *Generation, candidateCredentials []Credential) (bool, error) {
-	if len(candidateCredentials) < len(sourceCredentials) || len(candidateCredentials) > MaxCredentialsPerProfile {
+	sourceByAlgorithm, sourceErr := credentialsKeyedByAlgorithm(sourceCredentials)
+	candidateByAlgorithm, candidateErr := credentialsKeyedByAlgorithm(candidateCredentials)
+	if sourceErr != nil || candidateErr != nil {
 		return false, ErrInvalid
 	}
-	slices.SortFunc(sourceCredentials, compareCredentialAlgorithm)
-	slices.SortFunc(candidateCredentials, compareCredentialAlgorithm)
-	if len(candidateCredentials) == len(sourceCredentials) {
+	if len(sourceByAlgorithm) == len(candidateByAlgorithm) {
 		unchanged := true
-		for index := range sourceCredentials {
-			if sourceCredentials[index].Algorithm() != candidateCredentials[index].Algorithm() {
-				return false, ErrInvalid
-			}
-			if !sameCredentialAndMaterial(source, sourceCredentials[index], candidate, candidateCredentials[index]) {
+		for algorithm, sourceCredential := range sourceByAlgorithm {
+			candidateCredential, found := candidateByAlgorithm[algorithm]
+			if !found || !sameCredentialAndMaterial(source, sourceCredential, candidate, candidateCredential) {
 				unchanged = false
+				break
 			}
 		}
-		return unchanged, nil
-	}
-	sourceByAlgorithm := make(map[Algorithm]Credential, len(sourceCredentials))
-	for _, credential := range sourceCredentials {
-		sourceByAlgorithm[credential.Algorithm()] = credential
-	}
-	candidateByAlgorithm := make(map[Algorithm]Credential, len(candidateCredentials))
-	for _, credential := range candidateCredentials {
-		candidateByAlgorithm[credential.Algorithm()] = credential
-	}
-	if len(sourceByAlgorithm) != len(sourceCredentials) || len(candidateByAlgorithm) != len(candidateCredentials) {
-		return false, ErrInvalid
-	}
-	for algorithm := range sourceByAlgorithm {
-		if _, found := candidateByAlgorithm[algorithm]; !found {
-			return false, ErrInvalid
+		if unchanged {
+			return true, nil
 		}
+	}
+	if err := validateReplacedAlgorithmSet(sourceByAlgorithm, candidateByAlgorithm); err != nil {
+		return false, err
 	}
 	if err := validateExtendedCredentials(source, candidate, sourceByAlgorithm, candidateByAlgorithm); err != nil {
 		return false, err
 	}
 	return false, nil
+}
+
+// credentialsKeyedByAlgorithm indexes one profile's credentials by algorithm
+// and rejects an empty, oversized, or duplicate-algorithm set.
+func credentialsKeyedByAlgorithm(credentials []Credential) (map[Algorithm]Credential, error) {
+	if len(credentials) == 0 || len(credentials) > MaxCredentialsPerProfile {
+		return nil, ErrInvalid
+	}
+	result := make(map[Algorithm]Credential, len(credentials))
+	for _, credential := range credentials {
+		if _, duplicate := result[credential.Algorithm()]; duplicate {
+			return nil, ErrInvalid
+		}
+		result[credential.Algorithm()] = credential
+	}
+	return result, nil
 }
 
 func sameProfileFacts(a, b Profile) bool {
@@ -201,10 +206,6 @@ func credentialsForProfile(g *Generation, profileID string) []Credential {
 	return result
 }
 
-func compareCredentialAlgorithm(a, b Credential) int {
-	return strings.Compare(string(a.Algorithm()), string(b.Algorithm()))
-}
-
 func sameCredentialAndMaterial(left *Generation, lc Credential, right *Generation, rc Credential) bool {
 	if lc.ProfileID() != rc.ProfileID() || lc.Selector() != rc.Selector() || lc.Algorithm() != rc.Algorithm() ||
 		lc.HandleID() != rc.HandleID() || !bytes.Equal(lc.publicSPKI, rc.publicSPKI) {
@@ -229,10 +230,11 @@ func sameCredentialAndMaterial(left *Generation, lc Credential, right *Generatio
 		lm.HandleID() == rm.HandleID() && lm.Algorithm() == rm.Algorithm() && bytes.Equal(lp, rp)
 }
 
-// ValidateExtensionCandidate proves that a stored campaign successor is the
-// global extension requested by algorithms: every active source binding is
-// fully replaced and now carries exactly the requested set.
-func ValidateExtensionCandidate(source, candidate *Generation, algorithms []Algorithm, maximumBindings int) error {
+// ValidateAlgorithmSetCandidate proves that a stored campaign successor is
+// the global algorithm-set campaign requested by algorithms: every active
+// source binding is fully replaced and now carries exactly the requested
+// generatable set.
+func ValidateAlgorithmSetCandidate(source, candidate *Generation, algorithms []Algorithm, maximumBindings int) error {
 	requested, err := canonicalAlgorithmSet(algorithms)
 	if err != nil {
 		return err

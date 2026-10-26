@@ -17,8 +17,42 @@ type lampsCompositeVector struct {
 	PrivatePK8 string `json:"sk_pkcs8"`
 }
 
-// TestCompositeKeyPairMatchesLAMPSKnownAnswer proves the PKCS#8 decoding and
-// public-key derivation reproduce the LAMPS id-MLDSA44-Ed25519-SHA512 vector.
+// storedCompositeKeyPairForTest builds one mldsa44-ed25519-sha512 key in the
+// exact encoding an earlier release stored in LDAP. Production code can no
+// longer generate the retired algorithm; fixtures need it to model a current
+// generation that still holds composite credentials.
+func storedCompositeKeyPairForTest(t *testing.T) *KeyPair {
+	t.Helper()
+	seeds := make([]byte, compositePrivateKeyBytes)
+	if _, err := rand.Read(seeds); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := compositePublicFromSeeds(seeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := NewKeyPair(AlgorithmMLDSA44Ed25519SHA512,
+		append(bytes.Clone(compositePKCS8Prefix), seeds...), append(bytes.Clone(compositeSPKIPrefix), raw...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair
+}
+
+// fixtureKeyPair returns a fresh key of any recognized algorithm: generated
+// for RSA and Ed25519, and built in the stored encoding for the retired
+// composite algorithm.
+func fixtureKeyPair(t *testing.T, algorithm Algorithm) (*KeyPair, error) {
+	t.Helper()
+	if algorithm.Retired() {
+		return storedCompositeKeyPairForTest(t), nil
+	}
+	return GenerateKeyPair(algorithm, DefaultRSABits, nil)
+}
+
+// TestCompositeKeyPairMatchesLAMPSKnownAnswer proves the transitional parser
+// still decodes stored id-MLDSA44-Ed25519-SHA512 PKCS#8 keys and derives the
+// LAMPS vector public key.
 func TestCompositeKeyPairMatchesLAMPSKnownAnswer(t *testing.T) {
 	raw, err := os.ReadFile("testdata/lamps/lamps-mldsa44-ed25519.json")
 	if err != nil {
@@ -56,20 +90,20 @@ func TestCompositeKeyPairMatchesLAMPSKnownAnswer(t *testing.T) {
 	}
 }
 
-// TestCompositeKeyPairGeneratesAndRejectsMalformedEncodings proves generation,
-// the exact encodings, and fail-closed rejection of malformed input.
-func TestCompositeKeyPairGeneratesAndRejectsMalformedEncodings(t *testing.T) {
-	pair, err := GenerateKeyPair(AlgorithmMLDSA44Ed25519SHA512, 0, rand.Reader)
-	if err != nil {
-		t.Fatalf("GenerateKeyPair(composite) error = %v", err)
+// TestRetiredCompositeIsParsedButNeverGenerated proves the transitional
+// boundary: stored composite keys still parse strictly and reject malformed
+// encodings, while key generation refuses the retired algorithm.
+func TestRetiredCompositeIsParsedButNeverGenerated(t *testing.T) {
+	if pair, err := GenerateKeyPair(AlgorithmMLDSA44Ed25519SHA512, 0, rand.Reader); err == nil || pair != nil {
+		t.Fatal("GenerateKeyPair generated the retired composite algorithm")
 	}
+	pair := storedCompositeKeyPairForTest(t)
 	defer func() { _ = pair.Close() }()
 	private := pair.PrivatePKCS8DER()
 	public := pair.PublicSPKIDER()
-	if len(private) != len(compositePKCS8Prefix)+64 || !bytes.HasPrefix(private, compositePKCS8Prefix) ||
-		len(public) != len(compositeSPKIPrefix)+CompositePublicKeyBytes || !bytes.HasPrefix(public, compositeSPKIPrefix) ||
+	if len(private) != len(compositePKCS8Prefix)+64 || len(public) != len(compositeSPKIPrefix)+CompositePublicKeyBytes ||
 		len(pair.DNSPublicKeyBytes()) != CompositePublicKeyBytes {
-		t.Fatal("generated composite encodings have the wrong shape")
+		t.Fatal("stored composite encodings have the wrong shape")
 	}
 	for _, test := range []struct {
 		name      string
@@ -86,9 +120,6 @@ func TestCompositeKeyPairGeneratesAndRejectsMalformedEncodings(t *testing.T) {
 			t.Fatalf("%s accepted", test.name)
 		}
 	}
-	if _, err := GenerateCompositeKeyPair(bytes.NewReader(make([]byte, 63))); err == nil {
-		t.Fatal("short entropy accepted")
-	}
 	ed, err := GenerateKeyPair(AlgorithmEd25519SHA256, 0, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -99,26 +130,52 @@ func TestCompositeKeyPairGeneratesAndRejectsMalformedEncodings(t *testing.T) {
 	}
 }
 
-// TestAlgorithmOrderAndDNSRecordOwnership proves the canonical order, the
-// credential bound, and the single DNS key-record vocabulary.
-func TestAlgorithmOrderAndDNSRecordOwnership(t *testing.T) {
+// TestAlgorithmVocabularyRetiresComposite pins the closed vocabulary: the
+// composite stays known and ordered for stored data, is retired, and is
+// rejected by every requested-set check; its stored records keep their exact
+// DNS rendering.
+func TestAlgorithmVocabularyRetiresComposite(t *testing.T) {
+	if !AlgorithmMLDSA44Ed25519SHA512.Known() || !AlgorithmMLDSA44Ed25519SHA512.Retired() ||
+		AlgorithmMLDSA44Ed25519SHA512.Generatable() {
+		t.Fatal("composite is not a known retired algorithm")
+	}
+	for _, algorithm := range []Algorithm{AlgorithmRSASHA256, AlgorithmEd25519SHA256} {
+		if !algorithm.Known() || algorithm.Retired() || !algorithm.Generatable() {
+			t.Fatalf("%s is not generatable", algorithm)
+		}
+	}
+	if Algorithm("unknown").Known() || Algorithm("unknown").Generatable() || Algorithm("unknown").Retired() {
+		t.Fatal("unknown algorithm recognized")
+	}
+	if parsed, err := ParseAlgorithm(string(AlgorithmMLDSA44Ed25519SHA512)); err != nil || parsed != AlgorithmMLDSA44Ed25519SHA512 {
+		t.Fatal("stored composite algorithm value no longer parses")
+	}
+	if MaxCredentialsPerProfile != 3 {
+		t.Fatalf("MaxCredentialsPerProfile = %d", MaxCredentialsPerProfile)
+	}
 	want := []Algorithm{AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44Ed25519SHA512}
-	order := SigningAlgorithms()
-	if !slices.Equal(order, want) || MaxCredentialsPerProfile != 3 {
-		t.Fatalf("SigningAlgorithms() = %v", order)
-	}
-	order[0] = AlgorithmMLDSA44Ed25519SHA512
-	if !slices.Equal(SigningAlgorithms(), want) {
-		t.Fatal("caller mutation changed the canonical order")
-	}
 	shuffled := []Algorithm{AlgorithmMLDSA44Ed25519SHA512, AlgorithmRSASHA256, AlgorithmEd25519SHA256}
 	slices.SortFunc(shuffled, CompareAlgorithms)
 	if !slices.Equal(shuffled, want) || CompareAlgorithms("unknown", AlgorithmMLDSA44Ed25519SHA512) <= 0 {
 		t.Fatalf("CompareAlgorithms order = %v", shuffled)
 	}
+	for _, requested := range [][]Algorithm{
+		{AlgorithmMLDSA44Ed25519SHA512},
+		want,
+		{AlgorithmEd25519SHA256, AlgorithmMLDSA44Ed25519SHA512},
+	} {
+		if _, err := canonicalAlgorithmSet(requested); err == nil {
+			t.Fatalf("requested set %v with the retired algorithm accepted", requested)
+		}
+	}
+	if set, err := canonicalAlgorithmSet([]Algorithm{AlgorithmEd25519SHA256, AlgorithmRSASHA256}); err != nil ||
+		!slices.Equal(set, want[:2]) {
+		t.Fatalf("canonicalAlgorithmSet(both) = %v, %v", set, err)
+	}
+
 	record, err := DNSKeyRecord(AlgorithmMLDSA44Ed25519SHA512, []byte{1, 2, 3})
 	if err != nil || record != "v=DKIM1; k=mldsa44-ed25519-sha512; p=AQID" {
-		t.Fatalf("composite record = %q, %v", record, err)
+		t.Fatalf("stored composite record = %q, %v", record, err)
 	}
 	record, err = DNSKeyRecord(AlgorithmEd25519SHA256, []byte{1, 2, 3})
 	if err != nil || record != "v=DKIM1; k=ed25519; h=sha256; p=AQID" {

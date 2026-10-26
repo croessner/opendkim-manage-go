@@ -35,15 +35,14 @@ type KeyPair struct {
 	closed       bool
 }
 
-// GenerateKeyPair creates one native key using the algorithm-specific contract.
+// GenerateKeyPair creates one native key using the algorithm-specific
+// contract. Retired algorithms are never generated.
 func GenerateKeyPair(algorithm Algorithm, rsaBits int, random io.Reader) (*KeyPair, error) {
 	switch algorithm {
 	case AlgorithmRSASHA256:
 		return GenerateRSAKeyPair(rsaBits, random)
 	case AlgorithmEd25519SHA256:
 		return GenerateEd25519KeyPair(random)
-	case AlgorithmMLDSA44Ed25519SHA512:
-		return GenerateCompositeKeyPair(random)
 	default:
 		return nil, ErrInvalid
 	}
@@ -101,7 +100,9 @@ func GenerateEd25519KeyPair(random io.Reader) (*KeyPair, error) {
 	return NewKeyPair(AlgorithmEd25519SHA256, privateDER, publicDER)
 }
 
-// NewKeyPair validates canonical private/public agreement and detaches all bytes.
+// NewKeyPair validates canonical private/public agreement and detaches all
+// bytes. It still accepts the retired composite algorithm so stored
+// credentials of a current generation remain readable until replaced.
 func NewKeyPair(algorithm Algorithm, privatePKCS8, publicSPKI []byte) (*KeyPair, error) {
 	if !algorithm.Known() || len(privatePKCS8) == 0 || len(publicSPKI) == 0 ||
 		len(privatePKCS8) > 16<<10 || len(publicSPKI) > 2<<10 {

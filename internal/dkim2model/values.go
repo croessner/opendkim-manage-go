@@ -30,25 +30,34 @@ const (
 	// AlgorithmEd25519SHA256 identifies Ed25519 with SHA-256.
 	AlgorithmEd25519SHA256 Algorithm = "ed25519-sha256"
 	// AlgorithmMLDSA44Ed25519SHA512 identifies the LAMPS composite
-	// ML-DSA-44 plus Ed25519 algorithm over SHA-512.
+	// ML-DSA-44 plus Ed25519 algorithm over SHA-512. It is retired: the
+	// DKIM2 post-quantum construction is not settled, so no key of this
+	// algorithm is generated or newly published. The value stays recognized
+	// only transitionally, so a current generation that still stores such
+	// credentials can be read, validated, observed, and replaced by an
+	// RSA/Ed25519 successor.
 	AlgorithmMLDSA44Ed25519SHA512 Algorithm = "mldsa44-ed25519-sha512"
 )
 
-// signingAlgorithmOrder is the canonical signing order shared with the DKIM2
-// reference implementation: rsa-sha256, ed25519-sha256, then
-// mldsa44-ed25519-sha512. It is the single owner of algorithm ordering.
-var signingAlgorithmOrder = [...]Algorithm{
+// ErrRetiredAlgorithm reports that an operation would have to generate a new
+// key of a retired algorithm. The binding must first be replaced through an
+// explicit algorithm-set campaign that drops the retired algorithm.
+var ErrRetiredAlgorithm = errors.New("DKIM2 binding carries a retired algorithm")
+
+// algorithmOrder is the canonical order of every recognized algorithm:
+// rsa-sha256, ed25519-sha256, then the retired mldsa44-ed25519-sha512. It is
+// the single owner of algorithm ordering.
+var algorithmOrder = [...]Algorithm{
 	AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44Ed25519SHA512,
 }
 
-// MaxCredentialsPerProfile is the largest credential set of one profile: one
-// credential per signing algorithm.
-const MaxCredentialsPerProfile = len(signingAlgorithmOrder)
+// MaxCredentialsPerProfile is the largest credential set of one stored
+// profile: one credential per recognized algorithm. It still counts the
+// retired algorithm, because a stored profile may hold RSA, Ed25519, and a
+// retired composite credential until it is replaced.
+const MaxCredentialsPerProfile = len(algorithmOrder)
 
-// SigningAlgorithms returns a detached copy of the canonical signing order.
-func SigningAlgorithms() []Algorithm { return append([]Algorithm(nil), signingAlgorithmOrder[:]...) }
-
-// CompareAlgorithms orders two algorithms by the canonical signing order;
+// CompareAlgorithms orders two algorithms by the canonical algorithm order;
 // unknown values sort after every known algorithm.
 func CompareAlgorithms(left, right Algorithm) int { return algorithmRank(left) - algorithmRank(right) }
 
@@ -61,15 +70,24 @@ func ParseAlgorithm(value string) (Algorithm, error) {
 	return algorithm, nil
 }
 
-// Known reports whether the algorithm belongs to the closed vocabulary.
+// Known reports whether the algorithm belongs to the closed vocabulary that
+// stored data may carry, including retired algorithms.
 func (a Algorithm) Known() bool {
-	for _, known := range signingAlgorithmOrder {
+	for _, known := range algorithmOrder {
 		if a == known {
 			return true
 		}
 	}
 	return false
 }
+
+// Retired reports whether the algorithm is recognized only for stored
+// credentials and must never be generated or requested.
+func (a Algorithm) Retired() bool { return a == AlgorithmMLDSA44Ed25519SHA512 }
+
+// Generatable reports whether new keys of the algorithm may be generated,
+// requested, and published.
+func (a Algorithm) Generatable() bool { return a.Known() && !a.Retired() }
 
 // ProfileUse identifies one exact administrative signing purpose.
 type ProfileUse string
@@ -282,7 +300,9 @@ func dnsEdge(value byte) bool {
 		value >= '0' && value <= '9'
 }
 
-// DNSKeyType returns the DNS-01 key-record k= token of the algorithm.
+// DNSKeyType returns the DNS-01 key-record k= token of the algorithm. The
+// retired composite token stays mapped so records of already stored
+// credentials keep exact expectations until they are retired.
 func (a Algorithm) DNSKeyType() (string, bool) {
 	switch a {
 	case AlgorithmRSASHA256:
@@ -302,7 +322,7 @@ func AlgorithmForDNSKeyType(keyType string, present bool) (Algorithm, bool) {
 	if !present {
 		return AlgorithmRSASHA256, true
 	}
-	for _, algorithm := range signingAlgorithmOrder {
+	for _, algorithm := range algorithmOrder {
 		if token, _ := algorithm.DNSKeyType(); token == keyType {
 			return algorithm, true
 		}
@@ -326,7 +346,10 @@ func (a Algorithm) DNSHashAllowed(hash string, present bool) bool {
 
 // DNSKeyRecord renders the canonical DNS-01 key-record content for one
 // algorithm and its DNS p= bytes. RSA and Ed25519 keep their established
-// h=sha256 form; the composite record omits h=.
+// h=sha256 form; the composite record omits h=. A retired composite record is
+// rendered only as the exact expectation of an already stored credential for
+// reconciliation, observation, proof, and value-aware retirement; no new
+// composite credential exists to publish because none is ever generated.
 func DNSKeyRecord(algorithm Algorithm, public []byte) (string, error) {
 	keyType, known := algorithm.DNSKeyType()
 	if !known || len(public) == 0 {

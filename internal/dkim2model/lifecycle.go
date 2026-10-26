@@ -527,6 +527,10 @@ func (*ForwardRollbackTransition) Format(state fmt.State, _ rune) {
 }
 func (*ForwardRollbackTransition) MarshalJSON() ([]byte, error) { return json.Marshal(struct{}{}) }
 
+// uniqueRotatedBinding proves that current differs from predecessor in
+// exactly one fully replaced binding and returns its retiring and active
+// credentials. The replacement may extend the algorithm set and may drop only
+// a retired algorithm.
 func uniqueRotatedBinding(current, predecessor *Generation) (LifecycleBinding, []LifecycleCredential, []LifecycleCredential, error) {
 	if len(current.profiles) != len(predecessor.profiles) || len(current.policies) != len(predecessor.policies) {
 		return LifecycleBinding{}, nil, nil, ErrInvalid
@@ -548,56 +552,31 @@ func uniqueRotatedBinding(current, predecessor *Generation) (LifecycleBinding, [
 
 	var changedProfile string
 	var retiring, active []LifecycleCredential
-	added := 0
+	delta := 0
 	for profileID := range predecessorProfiles {
 		oldCredentials := credentialsByAlgorithm(predecessor, profileID)
 		newCredentials := credentialsByAlgorithm(current, profileID)
-		// A rotation replaces every credential and may extend the algorithm
-		// set; it never removes an algorithm.
-		if len(oldCredentials) == 0 || len(newCredentials) < len(oldCredentials) ||
-			len(newCredentials) > MaxCredentialsPerProfile {
+		if len(oldCredentials) == 0 || len(newCredentials) == 0 || len(newCredentials) > MaxCredentialsPerProfile {
 			return LifecycleBinding{}, nil, nil, ErrInvalid
 		}
-		allEqual := true
-		allReplaced := true
-		for algorithm, oldCredential := range oldCredentials {
-			newCredential, found := newCredentials[algorithm]
-			if !found {
-				return LifecycleBinding{}, nil, nil, ErrInvalid
-			}
-			oldMaterial, oldFound := materialByHandle(predecessor, oldCredential.HandleID())
-			newMaterial, newFound := materialByHandle(current, newCredential.HandleID())
-			if !oldFound || !newFound {
-				return LifecycleBinding{}, nil, nil, ErrInvalid
-			}
-			credentialEqual := credentialsLogicalEqual(oldCredential, newCredential)
-			materialEqual := materialsLogicalEqual(oldMaterial, newMaterial)
-			allEqual = allEqual && credentialEqual && materialEqual
-			allReplaced = allReplaced && !credentialEqual && !materialEqual &&
-				oldCredential.Selector() != newCredential.Selector() &&
-				oldCredential.HandleID() != newCredential.HandleID() &&
-				!bytes.Equal(oldCredential.publicSPKI, newCredential.publicSPKI) &&
-				materialBindingsEqual(oldMaterial, newMaterial)
-		}
-		extension := len(newCredentials) - len(oldCredentials)
-		if err := validateExtendedCredentials(predecessor, current, oldCredentials, newCredentials); err != nil {
+		unchanged, err := rotatedProfileUnchanged(predecessor, current, oldCredentials, newCredentials)
+		if err != nil {
 			return LifecycleBinding{}, nil, nil, err
 		}
-		switch {
-		case allEqual && extension == 0:
+		if unchanged {
 			continue
-		case allEqual || !allReplaced || changedProfile != "":
-			return LifecycleBinding{}, nil, nil, ErrInvalid
-		default:
-			added = extension
-			changedProfile = profileID
-			retiring = lifecycleCredentials(oldCredentials)
-			active = lifecycleCredentials(newCredentials)
 		}
+		if changedProfile != "" {
+			return LifecycleBinding{}, nil, nil, ErrInvalid
+		}
+		delta = len(newCredentials) - len(oldCredentials)
+		changedProfile = profileID
+		retiring = lifecycleCredentials(oldCredentials)
+		active = lifecycleCredentials(newCredentials)
 	}
-	if changedProfile == "" || len(current.credentials) != len(predecessor.credentials)+added ||
-		len(current.handles) != len(predecessor.handles)+added ||
-		len(current.materials) != len(predecessor.materials)+added {
+	if changedProfile == "" || len(current.credentials) != len(predecessor.credentials)+delta ||
+		len(current.handles) != len(predecessor.handles)+delta ||
+		len(current.materials) != len(predecessor.materials)+delta {
 		return LifecycleBinding{}, nil, nil, ErrInvalid
 	}
 	previousPolicy, previousFound := exclusivePolicyForProfile(predecessor, changedProfile)
@@ -841,6 +820,56 @@ func credentialsLogicalEqual(left, right Credential) bool {
 	return left.ProfileID() == right.ProfileID() && left.Selector() == right.Selector() &&
 		left.Algorithm() == right.Algorithm() && left.HandleID() == right.HandleID() &&
 		bytes.Equal(left.publicSPKI, right.publicSPKI)
+}
+
+// rotatedProfileUnchanged classifies one profile of a single-binding
+// rotation. An identical profile is unchanged and may still hold a retired
+// credential. Otherwise every surviving algorithm must be replaced by a fresh
+// credential, handle, selector, and key of the same binding; the shared
+// successor rule permits extending the set and dropping only a retired
+// algorithm, and every added credential must be fresh as well.
+func rotatedProfileUnchanged(predecessor, current *Generation, oldCredentials, newCredentials map[Algorithm]Credential) (bool, error) {
+	allEqual := len(oldCredentials) == len(newCredentials)
+	allReplaced := true
+	for algorithm, oldCredential := range oldCredentials {
+		newCredential, found := newCredentials[algorithm]
+		if !found {
+			allEqual = false
+			continue
+		}
+		oldMaterial, oldFound := materialByHandle(predecessor, oldCredential.HandleID())
+		newMaterial, newFound := materialByHandle(current, newCredential.HandleID())
+		if !oldFound || !newFound {
+			return false, ErrInvalid
+		}
+		credentialEqual := credentialsLogicalEqual(oldCredential, newCredential)
+		materialEqual := materialsLogicalEqual(oldMaterial, newMaterial)
+		allEqual = allEqual && credentialEqual && materialEqual
+		allReplaced = allReplaced && !credentialEqual && !materialEqual &&
+			oldCredential.Selector() != newCredential.Selector() &&
+			oldCredential.HandleID() != newCredential.HandleID() &&
+			!bytes.Equal(oldCredential.publicSPKI, newCredential.publicSPKI) &&
+			materialBindingsEqual(oldMaterial, newMaterial)
+	}
+	if allEqual {
+		return true, nil
+	}
+	if !allReplaced || validateReplacedAlgorithmSet(oldCredentials, newCredentials) != nil {
+		return false, ErrInvalid
+	}
+	// Freshness spans algorithms: no new credential may take over the
+	// selector or handle of any predecessor credential, including a dropped
+	// retired one whose DNS record still awaits retirement.
+	for _, newCredential := range newCredentials {
+		if _, reused := materialByHandle(predecessor, newCredential.HandleID()); reused ||
+			predecessorUsesSelector(predecessor, newCredential.Selector()) {
+			return false, ErrInvalid
+		}
+	}
+	if err := validateExtendedCredentials(predecessor, current, oldCredentials, newCredentials); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // validateExtendedCredentials requires every credential a rotation adds for a

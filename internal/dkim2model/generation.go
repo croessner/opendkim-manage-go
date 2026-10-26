@@ -710,15 +710,15 @@ func policyKey(tenant, domain string, use ProfileUse) string {
 	return tenant + "\x00" + domain + "\x00" + string(use)
 }
 
-// algorithmRank returns the position in the canonical signing order; unknown
-// values rank after every known algorithm.
+// algorithmRank returns the position in the canonical algorithm order;
+// unknown values rank after every known algorithm.
 func algorithmRank(algorithm Algorithm) int {
-	for index, known := range signingAlgorithmOrder {
+	for index, known := range algorithmOrder {
 		if algorithm == known {
 			return index
 		}
 	}
-	return len(signingAlgorithmOrder)
+	return len(algorithmOrder)
 }
 
 // stringsCompare avoids locale or normalization semantics for canonical ASCII values.

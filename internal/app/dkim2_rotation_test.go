@@ -1003,7 +1003,7 @@ func rotationGenerationBindings(t *testing.T, bindings []rotationBindingSpec) *d
 		var credentials []dkim2model.Credential
 		var materials []*dkim2model.KeyMaterial
 		for index, algorithm := range binding.algorithms {
-			pair, pairErr := dkim2model.GenerateKeyPair(algorithm, 2048, nil)
+			pair, pairErr := fixtureKeyPair(t, algorithm)
 			if pairErr != nil {
 				t.Fatal(pairErr)
 			}

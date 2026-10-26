@@ -10,6 +10,11 @@ import (
 	"github.com/croessner/opendkim-manage-go/internal/dnsupdate"
 )
 
+// errRetiredAlgorithmDue tells the operator that a binding due for rotation
+// still carries the retired composite key, which cannot be regenerated.
+var errRetiredAlgorithmDue = errors.New("DKIM2 rotation is blocked: a binding carries the retired mldsa44-ed25519-sha512 algorithm; " +
+	"run --auto --keytype both --update-dns once to replace it with RSA and Ed25519 keys")
+
 type campaignDNSRecord struct {
 	zone   string
 	record dnsupdate.ExpectedTXT
@@ -41,7 +46,7 @@ func (m *DKIM2Manager) runAutomaticCampaign(ctx context.Context, result *RunResu
 		if loadErr != nil {
 			return errors.New("DKIM2 automatic campaign cannot resume the protected candidate")
 		}
-		if err := m.validateExtensionResume(current, prepared); err != nil {
+		if err := m.validateAlgorithmSetResume(current, prepared); err != nil {
 			_ = prepared.Close()
 			return err
 		}
@@ -97,22 +102,24 @@ func (m *DKIM2Manager) runAutomaticCampaign(ctx context.Context, result *RunResu
 
 // planAutomaticCampaign builds the next campaign successor or returns nil
 // when nothing is to be rotated. Without --keytype only due bindings rotate
-// and keep their algorithm sets. With --keytype the operator requests one
-// global extension: every active binding rotates into the requested set,
-// which must keep every current algorithm.
+// and keep their algorithm sets; a due binding that still carries the
+// retired composite algorithm fails closed with operator guidance. With
+// --keytype the operator requests one global algorithm-set campaign: every
+// active binding rotates into the requested set, which must keep every
+// current RSA and Ed25519 algorithm and drops only the retired composite.
 func (m *DKIM2Manager) planAutomaticCampaign(current *dkim2model.Generation, history dkim2store.RetainedHistory) (*dkim2model.Generation, error) {
 	limits := configuredDKIM2RotationLimits(m.cfg.DKIM2, m.opts.Size)
 	if m.opts.KeyType != "" {
 		algorithms, err := m.algorithms()
 		if err != nil {
-			return nil, errors.New("DKIM2 extension campaign algorithm set is invalid")
+			return nil, errors.New("DKIM2 algorithm-set campaign algorithm set is invalid")
 		}
-		candidate, _, err := dkim2model.PlanGlobalExtension(dkim2model.GlobalExtensionPlan{
+		candidate, _, err := dkim2model.PlanGlobalAlgorithmSet(dkim2model.GlobalAlgorithmSetPlan{
 			Current: current, NextGeneration: current.Number() + 1, Algorithms: algorithms,
 			Identifiers: history, Random: m.random, Limits: limits,
 		})
 		if err != nil {
-			return nil, errors.New("DKIM2 extension campaign would drop an algorithm or its candidate is invalid")
+			return nil, errors.New("DKIM2 algorithm-set campaign would drop an RSA or Ed25519 algorithm or its candidate is invalid")
 		}
 		return candidate, nil
 	}
@@ -128,6 +135,9 @@ func (m *DKIM2Manager) planAutomaticCampaign(current *dkim2model.Generation, his
 		Current: current, NextGeneration: current.Number() + 1, Now: now, History: lineage,
 		Identifiers: history, Random: m.random, Limits: limits,
 	})
+	if errors.Is(err, dkim2model.ErrRetiredAlgorithm) {
+		return nil, errRetiredAlgorithmDue
+	}
 	if err != nil {
 		return nil, errors.New("DKIM2 automatic campaign eligibility or candidate is invalid")
 	}
@@ -137,23 +147,23 @@ func (m *DKIM2Manager) planAutomaticCampaign(current *dkim2model.Generation, his
 	return candidate, nil
 }
 
-// validateExtensionResume binds an operator extension request to a stored
-// campaign candidate before any DNS or LDAP mutation. The daily campaign
-// without --keytype resumes whatever exact candidate is stored.
-func (m *DKIM2Manager) validateExtensionResume(source *dkim2model.Generation, prepared *dkim2store.PreparedGeneration) error {
+// validateAlgorithmSetResume binds an operator algorithm-set request to a
+// stored campaign candidate before any DNS or LDAP mutation. The daily
+// campaign without --keytype resumes whatever exact candidate is stored.
+func (m *DKIM2Manager) validateAlgorithmSetResume(source *dkim2model.Generation, prepared *dkim2store.PreparedGeneration) error {
 	if m.opts.KeyType == "" {
 		return nil
 	}
 	algorithms, err := m.algorithms()
 	if err != nil {
-		return errors.New("DKIM2 extension campaign algorithm set is invalid")
+		return errors.New("DKIM2 algorithm-set campaign algorithm set is invalid")
 	}
 	candidate, err := prepared.Generation()
 	if err != nil {
 		return errors.New("DKIM2 automatic campaign candidate is malformed")
 	}
 	defer func() { _ = candidate.Close() }()
-	if dkim2model.ValidateExtensionCandidate(source, candidate, algorithms, m.cfg.DKIM2.MaxCampaignBindings) != nil {
+	if dkim2model.ValidateAlgorithmSetCandidate(source, candidate, algorithms, m.cfg.DKIM2.MaxCampaignBindings) != nil {
 		return errors.New("--keytype does not match the stored DKIM2 campaign candidate")
 	}
 	return nil

@@ -242,6 +242,10 @@ func (m *DKIM2Manager) prepareRotation(ctx context.Context, binding lifecycleBin
 		Algorithms: algorithms, RSABits: m.opts.Size,
 		AllocationAttempts: m.cfg.DKIM2.IdentifierAllocationAttempts, Random: m.random, History: history,
 	})
+	if errors.Is(err, dkim2model.ErrRetiredAlgorithm) {
+		return nil, errors.New("DKIM2 rotation is blocked: the binding carries the retired mldsa44-ed25519-sha512 algorithm; " +
+			"pass --keytype both to replace it with RSA and Ed25519 keys")
+	}
 	if err != nil {
 		return nil, errors.New("DKIM2 rotation candidate cannot be built safely")
 	}

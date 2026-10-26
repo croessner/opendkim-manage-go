@@ -9,7 +9,9 @@ import (
 )
 
 // TestParseDKIMContentAcceptsCompositeRecords proves the strict rotation
-// parser accepts the composite key record without h= and rejects any hash.
+// parser still accepts already published records of the retired composite
+// algorithm without h=, so they stay exact proof and retirement expectations,
+// and rejects any hash.
 func TestParseDKIMContentAcceptsCompositeRecords(t *testing.T) {
 	public := bytes.Repeat([]byte{0x5a}, dkim2model.CompositePublicKeyBytes)
 	content, err := dkim2model.DNSKeyRecord(dkim2model.AlgorithmMLDSA44Ed25519SHA512, public)

@@ -330,7 +330,7 @@ func (m *DKIM2Manager) validateCommand() error {
 	}
 	if o.Auto {
 		// An optional --keytype turns the campaign into one global
-		// algorithm-set extension of every active binding.
+		// algorithm-set campaign of every active binding.
 		if len(domains) != 0 || len(selectors) != 0 || !o.UpdateDNS || !m.cfg.DKIM2.RotationEnabled {
 			return errors.New("DKIM2 automatic rotation requires rotation_enabled and --update-dns without explicit scope")
 		}
@@ -759,7 +759,8 @@ func (m *DKIM2Manager) verifyCredential(credential dkim2model.Credential, domain
 	return nil
 }
 
-// algorithms maps the effective key type to the canonical algorithm set.
+// algorithms maps the effective key type to the canonical generatable
+// algorithm set; the retired composite algorithm is never requested.
 func (m *DKIM2Manager) algorithms() ([]dkim2model.Algorithm, error) {
 	switch m.opts.EffectiveKeyType(m.cfg.KeyType) {
 	case types.DKIMKeyTypeRSA:
@@ -768,10 +769,6 @@ func (m *DKIM2Manager) algorithms() ([]dkim2model.Algorithm, error) {
 		return []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}, nil
 	case types.DKIMKeyTypeBoth:
 		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256}, nil
-	case types.DKIMKeyTypeComposite:
-		return []dkim2model.Algorithm{dkim2model.AlgorithmMLDSA44Ed25519SHA512}, nil
-	case types.DKIMKeyTypeAll:
-		return dkim2model.SigningAlgorithms(), nil
 	default:
 		return nil, errors.New("unsupported DKIM2 key type")
 	}

@@ -31,6 +31,9 @@ the complete operation-bound `dkim2-datasource-v3` wire format.
 - Incomplete history, ambiguous bindings, unexpected higher roots, arithmetic
   exhaustion, algorithm-set changes, uncertain LDAP results, and DNS conflicts
   fail closed before the next write.
+- New keys use only `rsa-sha256` and `ed25519-sha256`. The retired
+  `mldsa44-ed25519-sha512` composite is recognized transitionally for stored
+  data only; see [Retired composite algorithm](#retired-composite-algorithm).
 - A retained generation 1 from the pre-custody bootstrap may use the bound
   `dkim2-datasource-v1` predecessor marker and omit only its `key-material`
   container. Its handles, credentials, profiles, and policies must still prove
@@ -225,12 +228,17 @@ Manual rotation uses:
 ```
 
 It accepts exactly one canonical domain, no selector or wildcard scope, no
-CNAME behavior, and no force option. A `--keytype` override may equal the
-binding's current algorithm set or extend it, never shrink it: `--keytype all`
-on an RSA and Ed25519 binding stages fresh RSA, Ed25519, and
-`mldsa44-ed25519-sha512` keys. Every current credential is still replaced, and
-lifecycle classification accepts exactly the added algorithms, each with its
-own fresh selector, handle, and key material of the same binding. Resume
+CNAME behavior, and no force option. A `--keytype` override (`both`, `rsa`,
+or `ed25519`) may equal the binding's current algorithm set or extend it and
+may drop only the retired composite, never RSA or Ed25519: `--keytype both`
+on an Ed25519 binding stages fresh RSA and Ed25519 keys, and on a binding that
+still stores a composite credential stages fresh RSA and Ed25519 keys without
+it. Without `--keytype`, a binding holding a composite credential fails closed
+with guidance, because the retired key cannot be regenerated. Every current
+credential is still replaced. Lifecycle classification accepts exactly the
+added algorithms and the dropped retired one; every new credential needs its
+own fresh selector, handle, and key material of the same binding, and none may
+take over the selector or handle of any predecessor credential. Resume
 compares an explicit `--keytype` with the stored candidate's exact set.
 `--prepare-only` stages and exactly reads back the candidate, then stops before
 TSIG access or DNS activity. `--resume-generation <G>` accepts one canonical
@@ -267,23 +275,30 @@ missing RRset reports `reconciled`; an exact no-op reports `idle`. With the
 default configuration, a binding becomes due after 30 days.
 
 `--auto --keytype <set> --update-dns` turns one automatic run into the global
-algorithm-set extension campaign. It keeps every precondition above and the
-same pending-candidate resume, staging, publication, proof, single
-commit-and-current, and retention path. Instead of selecting due bindings, it
-freezes every active native binding and replaces each one completely with
-fresh keys, selectors, and handles of exactly the requested set. The request
-must be a superset of every binding's current set; any binding that would lose
-an algorithm rejects the complete campaign before randomness, staging, TSIG, or
-DNS access. When every binding already carries exactly the requested set, no
-generation is created and the run continues as an idle automatic run, so a
-repeated campaign never rotates again. Campaign successor validation accepts an
-extension only when every source algorithm survives, the per-profile bound
-holds, no selector, handle, or public key is reused, and every added key binds
-the same tenant, domain, and use. A pending candidate resumed with `--keytype`
-must be exactly that extension of every active binding; a different set or an
-ordinary due-only candidate fails closed before DNS. The daily `--auto` without
+algorithm-set campaign; `<set>` is `both`, `rsa`, or `ed25519`. It keeps every
+precondition above and the same pending-candidate resume, staging,
+publication, proof, single commit-and-current, and retention path. Instead of
+selecting due bindings, it freezes every active native binding and replaces
+each one completely with fresh keys, selectors, and handles of exactly the
+requested set. The request must contain every RSA and Ed25519 algorithm of
+every binding; any binding that would lose one rejects the complete campaign
+before randomness, staging, TSIG, or DNS access. The retired composite is the
+only algorithm a campaign drops. When every binding already carries exactly
+the requested set, no generation is created and the run continues as an idle
+automatic run, so a repeated campaign never rotates again. Campaign successor
+validation accepts a replaced profile only when every successor algorithm is
+generatable, every source algorithm survives unless it is the retired
+composite, the per-profile bound holds, no selector, handle, or public key is
+reused, and every added key binds the same tenant, domain, and use. An
+unchanged profile may keep a stored composite credential; a replaced profile
+may never contain one. A pending candidate resumed with `--keytype` must be
+exactly that set for every active binding; a different set or an ordinary
+due-only candidate fails closed before DNS. The daily `--auto` without
 `--keytype` resumes any exact stored candidate and otherwise keeps rotating
-only due bindings with their unchanged sets.
+only due bindings with their unchanged sets. It never adds or drops an
+algorithm: when a due binding still holds the retired composite, the run fails
+closed before randomness, staging, TSIG, or DNS and names the removal
+campaign.
 
 When retention is enabled, automatic execution also inventories the complete
 bounded history and deletes at most `max_delete_batch` oldest eligible
@@ -322,6 +337,37 @@ and exact directory names before applying the fragment.
 
 Current DNS reconciliation completes and proves all current records before an
 idle or reconciled run enters this retention phase.
+
+### Retired Composite Algorithm
+
+`v1.0.0-beta.12` and `beta.13` generated and published
+`mldsa44-ed25519-sha512`. Because the DKIM2 post-quantum construction is not
+settled, the algorithm is retired: no command creates, requests, rotates into,
+or newly publishes it, and the `composite` and `all` key types were removed.
+The model still recognizes the value transitionally so a generation that
+stores such credentials can be loaded, validated (exact PKCS#8, SPKI, and
+seed-to-public-key agreement), observed, reconciled, retired, and replaced.
+Its exact DNS expectation remains `v=DKIM1; k=mldsa44-ed25519-sha512; p=...`
+without `h=`, used only for records that already exist.
+
+The one-time removal campaign is:
+
+```text
+--mode dkim2 --auto --keytype both --update-dns --dry-run
+--mode dkim2 --auto --keytype both --update-dns --yes
+```
+
+It rebuilds every active native binding of a composite-carrying current
+generation into one successor with fresh RSA and Ed25519 keys only, through the
+normal staging, TSIG publication, proof, activation, and retention path. The
+dry-run plans it without writes. A rerun after activation is idle. The
+composite TXT records of the replaced generation are predecessor records like
+every other replaced RSA or Ed25519 record: the campaign never deletes them,
+current DNS reconciliation of a still-current composite generation keeps them
+present, and they leave DNS only through the explicit value-aware retirement
+path. `dkim2.max_attribute_bytes` keeps its 2048 minimum while retained
+generations may hold the 1365-byte composite SPKI; a smaller bound would make
+those generations unreadable and block their replacement and retention.
 
 ## Prepare, Publish, Prove, And Activate
 
@@ -424,7 +470,7 @@ attestations and preconditions are revalidated and authoritative state is read
 back. An absent old record is success-so-far and is never recreated. This is
 independent of the set sizes: replacement proof covers every active record,
 including algorithms added by an extending rotation, and retirement deletes
-every predecessor record. Recursive
+every predecessor record, including a dropped retired composite record. Recursive
 cache retention is an observing condition, not a reason to repeat deletion.
 Automatic DNS retirement remains forbidden. LDAP deletion occurs only through
 the separate bounded v3 retention phase and its durable purge journal.

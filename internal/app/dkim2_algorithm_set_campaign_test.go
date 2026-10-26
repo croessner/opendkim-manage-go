@@ -11,7 +11,7 @@ import (
 )
 
 // extensionCampaignGeneration returns three active bindings of every native
-// use with mixed algorithm sets, none of them due for ordinary rotation.
+// use with mixed RSA/Ed25519 sets, none of them due for ordinary rotation.
 func extensionCampaignGeneration(t *testing.T) *dkim2model.Generation {
 	t.Helper()
 	return rotationGenerationBindings(t, []rotationBindingSpec{
@@ -27,7 +27,7 @@ func extensionCampaignGeneration(t *testing.T) *dkim2model.Generation {
 	})
 }
 
-// newExtensionCampaignHarness configures one operator extension campaign
+// newExtensionCampaignHarness configures one operator algorithm-set campaign
 // whose bindings are all younger than the ordinary rotation interval.
 func newExtensionCampaignHarness(t *testing.T, current *dkim2model.Generation, opts *cli.Options) (*DKIM2Manager, *fakeRotationRepository, *fakeRotationPublisher, *fakeRotationProof) {
 	t.Helper()
@@ -42,19 +42,19 @@ func newExtensionCampaignHarness(t *testing.T, current *dkim2model.Generation, o
 }
 
 // TestDKIM2AutoExtensionCampaignExtendsEveryBindingInOneGeneration proves
-// that --auto --keytype all replaces every active binding, due or not, with
-// fresh RSA, Ed25519, and composite keys in exactly one activated generation.
+// that --auto --keytype both replaces every active binding, due or not, with
+// fresh RSA and Ed25519 keys in exactly one activated generation.
 func TestDKIM2AutoExtensionCampaignExtendsEveryBindingInOneGeneration(t *testing.T) {
 	current := extensionCampaignGeneration(t)
 	manager, repository, publisher, _ := newExtensionCampaignHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both"})
 	defer repository.close()
 
 	result, err := manager.Run()
 	if err != nil || result.DKIM2Outcome != DKIM2OutcomeActivated {
 		t.Fatalf("extension result=%#v err=%v", result, err)
 	}
-	if repository.stageCalls != 1 || repository.commitCalls != 1 || publisher.calls != 9 {
+	if repository.stageCalls != 1 || repository.commitCalls != 1 || publisher.calls != 6 {
 		t.Fatalf("stage=%d commit=%d publish=%d", repository.stageCalls, repository.commitCalls, publisher.calls)
 	}
 	if repository.pending.Number() != current.Number()+1 {
@@ -70,7 +70,7 @@ func TestDKIM2AutoExtensionCampaignExtendsEveryBindingInOneGeneration(t *testing
 			}
 		}
 		slices.SortFunc(algorithms, dkim2model.CompareAlgorithms)
-		if !slices.Equal(algorithms, dkim2model.SigningAlgorithms()) {
+		if !slices.Equal(algorithms, bothAlgorithms) {
 			t.Fatalf("%s algorithms = %v", profile.ID(), algorithms)
 		}
 	}
@@ -94,7 +94,7 @@ func TestDKIM2AutoWithoutKeyTypeKeepsSetsAndSkipsUndueBindings(t *testing.T) {
 // lacking any current algorithm fails closed before staging or DNS.
 func TestDKIM2AutoExtensionRefusesToShrinkBeforeMutation(t *testing.T) {
 	manager, repository, publisher, _ := newExtensionCampaignHarness(t, extensionCampaignGeneration(t),
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "composite"})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "ed25519"})
 	defer repository.close()
 
 	result, err := manager.Run()
@@ -106,7 +106,7 @@ func TestDKIM2AutoExtensionRefusesToShrinkBeforeMutation(t *testing.T) {
 // TestDKIM2AutoExtensionRejectsExplicitScope keeps the campaign global.
 func TestDKIM2AutoExtensionRejectsExplicitScope(t *testing.T) {
 	manager, repository, _, _ := newExtensionCampaignHarness(t, extensionCampaignGeneration(t),
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all", Domains: []string{"one.example"}})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both", Domains: []string{"one.example"}})
 	defer repository.close()
 
 	if _, err := manager.Run(); err == nil || repository.stageCalls != 0 {
@@ -118,7 +118,7 @@ func TestDKIM2AutoExtensionRejectsExplicitScope(t *testing.T) {
 // campaign without staging, DNS construction, or retention.
 func TestDKIM2AutoExtensionDryRunPerformsNoWrites(t *testing.T) {
 	manager, repository, _, _ := newExtensionCampaignHarness(t, extensionCampaignGeneration(t),
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all", DryRun: true})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both", DryRun: true})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		t.Fatal("dry-run opened DNS publisher")
@@ -137,10 +137,10 @@ func TestDKIM2AutoExtensionDryRunPerformsNoWrites(t *testing.T) {
 // campaign does not rotate an already extended dataset again.
 func TestDKIM2AutoExtensionIsIdleOnceEveryBindingIsExtended(t *testing.T) {
 	current := rotationGenerationBindings(t, []rotationBindingSpec{
-		{domain: "one.example", suffix: "origin", algorithms: dkim2model.SigningAlgorithms()},
+		{domain: "one.example", suffix: "origin", algorithms: bothAlgorithms},
 	})
 	manager, repository, _, _ := newExtensionCampaignHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both"})
 	defer repository.close()
 
 	result, err := manager.Run()
@@ -154,10 +154,10 @@ func TestDKIM2AutoExtensionIsIdleOnceEveryBindingIsExtended(t *testing.T) {
 // interrupted campaign resumes the exact staged candidate without new keys,
 // both with the same --keytype and through the daily --auto job.
 func TestDKIM2AutoExtensionResumesStoredCandidateAfterDNSFailure(t *testing.T) {
-	for _, keyType := range []string{"all", ""} {
+	for _, keyType := range []string{"both", ""} {
 		t.Run("keytype="+keyType, func(t *testing.T) {
 			manager, repository, publisher, _ := newExtensionCampaignHarness(t, extensionCampaignGeneration(t),
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both"})
 			defer repository.close()
 			publisher.failAt = 4
 			if _, err := manager.Run(); err == nil || repository.stageCalls != 1 || repository.commitCalls != 0 {
@@ -201,8 +201,8 @@ func TestDKIM2AutoExtensionResumeRejectsMismatchedStoredCandidate(t *testing.T) 
 		resume  string
 		dueOnly bool
 	}{
-		{name: "different extension set", stage: "both", resume: "all"},
-		{name: "ordinary due campaign", dueOnly: true, resume: "all"},
+		{name: "different algorithm set", stage: "both", resume: "rsa"},
+		{name: "ordinary due campaign", dueOnly: true, resume: "both"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			current := rotationGenerationBindings(t, []rotationBindingSpec{

@@ -71,7 +71,11 @@ type GlobalRotationPlan struct {
 	Generate       KeyGenerator
 }
 
-// PlanGlobalRotation rotates every due active binding in exactly one complete successor.
+// PlanGlobalRotation rotates every due active binding in exactly one complete
+// successor and keeps each binding's algorithm set. A due binding that still
+// carries a retired algorithm cannot keep its set, so the whole plan fails
+// with ErrRetiredAlgorithm before any randomness is consumed; the operator
+// must replace it through PlanGlobalAlgorithmSet first.
 func PlanGlobalRotation(plan GlobalRotationPlan) (*Generation, []EligibilityDecision, error) {
 	if plan.Current == nil || plan.Current.Number() == ^uint64(0) ||
 		plan.NextGeneration != plan.Current.Number()+1 || plan.Now.Location() != time.UTC ||
@@ -85,23 +89,27 @@ func PlanGlobalRotation(plan GlobalRotationPlan) (*Generation, []EligibilityDeci
 	if len(decisions) == 0 {
 		return nil, nil, nil
 	}
+	profiles := make([]Profile, len(decisions))
+	algorithmSets := make([][]Algorithm, len(decisions))
+	for index, decision := range decisions {
+		_, profile, credentials, bindingErr := exactActiveBinding(plan.Current, decision.tenant, decision.domain, decision.use)
+		if bindingErr != nil {
+			return nil, nil, bindingErr
+		}
+		algorithms := credentialAlgorithms(credentials)
+		if slices.ContainsFunc(algorithms, Algorithm.Retired) {
+			return nil, nil, ErrRetiredAlgorithm
+		}
+		profiles[index], algorithmSets[index] = profile, algorithms
+	}
 	builder, err := plan.Current.NextBuilder(plan.NextGeneration, DatasetStateStaging)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = builder.Close() }()
 	replacer := newCampaignKeyReplacer(plan.Current, plan.NextGeneration, plan.Random, plan.Identifiers, plan.Limits, plan.Generate)
-	for _, decision := range decisions {
-		_, profile, credentials, bindingErr := exactActiveBinding(plan.Current, decision.tenant, decision.domain, decision.use)
-		if bindingErr != nil {
-			return nil, nil, bindingErr
-		}
-		algorithms := make([]Algorithm, len(credentials))
-		for index := range credentials {
-			algorithms[index] = credentials[index].Algorithm()
-		}
-		slices.SortFunc(algorithms, CompareAlgorithms)
-		if err := replacer.replace(builder, profile, decision.tenant, decision.domain, decision.use, algorithms); err != nil {
+	for index, decision := range decisions {
+		if err := replacer.replace(builder, profiles[index], decision.tenant, decision.domain, decision.use, algorithmSets[index]); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -112,7 +120,10 @@ func PlanGlobalRotation(plan GlobalRotationPlan) (*Generation, []EligibilityDeci
 	return candidate, decisions, nil
 }
 
-// PlanRotation replaces one complete active binding while preserving the detached snapshot.
+// PlanRotation replaces one complete active binding while preserving the
+// detached snapshot. Without an explicit algorithm set the binding keeps its
+// set; a binding that carries a retired algorithm then fails with
+// ErrRetiredAlgorithm, because that key can no longer be generated.
 func PlanRotation(plan RotationPlan) (*Generation, error) {
 	if plan.Current == nil || plan.Current.Number() == ^uint64(0) ||
 		plan.NextGeneration != plan.Current.Number()+1 || plan.History == nil ||
@@ -124,20 +135,18 @@ func PlanRotation(plan RotationPlan) (*Generation, error) {
 	if err != nil {
 		return nil, err
 	}
-	currentAlgorithms := make([]Algorithm, len(credentials))
-	for index, credential := range credentials {
-		currentAlgorithms[index] = credential.Algorithm()
-	}
-	slices.SortFunc(currentAlgorithms, func(left, right Algorithm) int { return algorithmRank(left) - algorithmRank(right) })
+	currentAlgorithms := credentialAlgorithms(credentials)
 	requestedInput := plan.Algorithms
 	if len(requestedInput) == 0 {
+		if slices.ContainsFunc(currentAlgorithms, Algorithm.Retired) {
+			return nil, ErrRetiredAlgorithm
+		}
 		requestedInput = currentAlgorithms
 	}
 	// A rotation replaces every current credential and may extend the
-	// algorithm set, for example with mldsa44-ed25519-sha512; it never drops
-	// an algorithm.
+	// algorithm set; it drops only a retired algorithm.
 	requested, err := canonicalAlgorithmSet(requestedInput)
-	if err != nil || !containsEveryAlgorithm(requested, currentAlgorithms) {
+	if err != nil || !retainsCurrentAlgorithms(requested, currentAlgorithms) {
 		return nil, ErrInvalid
 	}
 	if slices.Contains(requested, AlgorithmRSASHA256) &&
@@ -209,9 +218,9 @@ func PlanRotation(plan RotationPlan) (*Generation, error) {
 	return builder.Build()
 }
 
-// GlobalExtensionPlan contains all inputs for one operator-requested
-// all-binding algorithm-set extension successor.
-type GlobalExtensionPlan struct {
+// GlobalAlgorithmSetPlan contains all inputs for one operator-requested
+// all-binding algorithm-set campaign successor.
+type GlobalAlgorithmSetPlan struct {
 	Current        *Generation
 	NextGeneration uint64
 	Algorithms     []Algorithm
@@ -221,13 +230,14 @@ type GlobalExtensionPlan struct {
 	Generate       KeyGenerator
 }
 
-// PlanGlobalExtension rotates every active native binding into fresh keys of
-// exactly the requested algorithm set in one complete successor. The request
-// must be a superset of every binding's current set, so no binding ever loses
-// an algorithm. When every binding already carries exactly the requested set,
-// nothing is extended and no candidate is returned, which keeps a repeated
-// campaign idempotent.
-func PlanGlobalExtension(plan GlobalExtensionPlan) (*Generation, []BindingIdentity, error) {
+// PlanGlobalAlgorithmSet rotates every active native binding into fresh keys
+// of exactly the requested generatable algorithm set in one complete
+// successor. The request must keep every generatable algorithm of every
+// binding; it may extend a set and it drops a retired algorithm, which is the
+// transitional path to replace stored mldsa44-ed25519-sha512 credentials.
+// When every binding already carries exactly the requested set, no candidate
+// is returned, which keeps a repeated campaign idempotent.
+func PlanGlobalAlgorithmSet(plan GlobalAlgorithmSetPlan) (*Generation, []BindingIdentity, error) {
 	if plan.Current == nil || plan.Current.Number() == ^uint64(0) ||
 		plan.NextGeneration != plan.Current.Number()+1 || plan.Identifiers == nil ||
 		plan.Random == nil || plan.Limits.Validate() != nil {
@@ -242,23 +252,20 @@ func PlanGlobalExtension(plan GlobalExtensionPlan) (*Generation, []BindingIdenti
 		return nil, nil, err
 	}
 	profiles := make([]Profile, len(bindings))
-	extends := false
+	changes := false
 	for index, binding := range bindings {
 		_, profile, credentials, bindingErr := exactActiveBinding(plan.Current, binding.tenant, binding.domain, binding.use)
 		if bindingErr != nil {
 			return nil, nil, bindingErr
 		}
-		current := make([]Algorithm, len(credentials))
-		for credentialIndex, credential := range credentials {
-			current[credentialIndex] = credential.Algorithm()
-		}
-		if !containsEveryAlgorithm(requested, current) {
+		current := credentialAlgorithms(credentials)
+		if !retainsCurrentAlgorithms(requested, current) {
 			return nil, nil, ErrInvalid
 		}
-		extends = extends || len(credentials) < len(requested)
+		changes = changes || !slices.Equal(current, requested)
 		profiles[index] = profile
 	}
-	if !extends {
+	if !changes {
 		return nil, nil, nil
 	}
 	builder, err := plan.Current.NextBuilder(plan.NextGeneration, DatasetStateStaging)
@@ -279,8 +286,9 @@ func PlanGlobalExtension(plan GlobalExtensionPlan) (*Generation, []BindingIdenti
 	return candidate, bindings, nil
 }
 
-// canonicalAlgorithmSet returns a sorted detached copy of a nonempty, bounded
-// set of known algorithms and rejects duplicates.
+// canonicalAlgorithmSet returns a sorted detached copy of a nonempty,
+// bounded set of generatable algorithms and rejects duplicates and retired
+// or unknown values.
 func canonicalAlgorithmSet(algorithms []Algorithm) ([]Algorithm, error) {
 	if len(algorithms) == 0 || len(algorithms) > MaxCredentialsPerProfile {
 		return nil, ErrInvalid
@@ -288,21 +296,55 @@ func canonicalAlgorithmSet(algorithms []Algorithm) ([]Algorithm, error) {
 	result := slices.Clone(algorithms)
 	slices.SortFunc(result, CompareAlgorithms)
 	for index, algorithm := range result {
-		if !algorithm.Known() || index > 0 && algorithm == result[index-1] {
+		if !algorithm.Generatable() || index > 0 && algorithm == result[index-1] {
 			return nil, ErrInvalid
 		}
 	}
 	return result, nil
 }
 
-// containsEveryAlgorithm reports whether requested keeps every current algorithm.
-func containsEveryAlgorithm(requested, current []Algorithm) bool {
+// credentialAlgorithms returns the canonically ordered algorithms of one
+// credential set.
+func credentialAlgorithms(credentials []Credential) []Algorithm {
+	algorithms := make([]Algorithm, len(credentials))
+	for index, credential := range credentials {
+		algorithms[index] = credential.Algorithm()
+	}
+	slices.SortFunc(algorithms, CompareAlgorithms)
+	return algorithms
+}
+
+// retainsCurrentAlgorithms reports whether requested keeps every current
+// generatable algorithm. A retired current algorithm is the only one a
+// replacement may drop.
+func retainsCurrentAlgorithms(requested, current []Algorithm) bool {
 	for _, algorithm := range current {
-		if !slices.Contains(requested, algorithm) {
+		if !algorithm.Retired() && !slices.Contains(requested, algorithm) {
 			return false
 		}
 	}
 	return true
+}
+
+// validateReplacedAlgorithmSet is the single successor rule for one fully
+// replaced profile: every successor algorithm is generatable, the set stays
+// within the per-profile bound, and every source algorithm survives unless it
+// is retired.
+func validateReplacedAlgorithmSet(source, successor map[Algorithm]Credential) error {
+	if len(source) == 0 || len(successor) == 0 || len(successor) > MaxCredentialsPerProfile {
+		return ErrInvalid
+	}
+	for algorithm := range successor {
+		if !algorithm.Generatable() {
+			return ErrInvalid
+		}
+	}
+	for algorithm := range source {
+		if _, found := successor[algorithm]; !found && !algorithm.Retired() {
+			return ErrInvalid
+		}
+	}
+	return nil
 }
 
 // campaignKeyReplacer allocates fresh historical identifiers and keys for the
@@ -345,6 +387,9 @@ func (r *campaignKeyReplacer) replace(builder *Builder, profile Profile, tenant,
 	newMaterials := make([]*KeyMaterial, 0, len(algorithms))
 	defer func() { closeKeyMaterials(newMaterials) }()
 	for _, algorithm := range algorithms {
+		if !algorithm.Generatable() {
+			return ErrRetiredAlgorithm
+		}
 		selector, err := allocateHistoricalIDBounded("dkim2", r.random, r.usedSelectors, r.identifiers.SelectorUsed, r.limits.AllocationAttempts)
 		if err != nil {
 			return err

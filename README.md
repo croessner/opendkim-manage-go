@@ -16,8 +16,10 @@ The current prerelease is `v1.0.0-beta.13`.
 ## Features
 
 - Select either the legacy OpenDKIM or native DKIM2 LDAP model
-- Manage RSA and ED25519 DKIM keys in LDAP, plus the post-quantum composite
-  `mldsa44-ed25519-sha512` in DKIM2 mode
+- Manage RSA and ED25519 DKIM keys in LDAP
+- Replace stored post-quantum composite `mldsa44-ed25519-sha512` DKIM2
+  credentials from earlier prereleases with fresh RSA and Ed25519 keys in one
+  campaign
 - List, create, delete, revoke, activate, rotate, and reorder OpenDKIM selectors
 - Create and activate complete immutable DKIM2 datasource generations with
   crash-resumable rotation
@@ -156,22 +158,12 @@ Native key material uses distinct canonical encodings:
 - New RSA DNS `p=` data is SubjectPublicKeyInfo DER, matching OpenDKIM mode;
   proof also accepts canonical PKCS#1 `RSAPublicKey` DER for the same key.
 - Ed25519 DNS `p=` data is the raw 32-byte public key.
-- `mldsa44-ed25519-sha512` private material is the exact
-  id-MLDSA44-Ed25519-SHA512 PKCS#8 encoding (OID 1.3.6.1.5.5.7.6.39) of the
-  32-byte ML-DSA-44 seed followed by the 32-byte Ed25519 seed. Its DNS `p=`
-  data is the raw 1344-byte ML-DSA-44 public key followed by the Ed25519 public
-  key, published as `v=DKIM1; k=mldsa44-ed25519-sha512; p=...` without `h=`.
-  The record is about 1.9 KB and is split into 254-byte character-strings;
-  the serving nameservers and resolvers must answer it over EDNS0 or TCP.
-  The encodings match the DKIM2 reference implementation byte for byte.
 
-The stored DKIM2 algorithms are exactly `rsa-sha256`, `ed25519-sha256`, and
-`mldsa44-ed25519-sha512`, in that canonical order. A profile may contain at
-most one credential per algorithm; every credential uses its own selector and
-handle. The composite algorithm requires a `dkim2d` that signs it (v0.1.40 or
-later); publish composite credentials only to daemons of that version.
-`dkim2.max_attribute_bytes` must be at least 2048 so the 1365-byte composite
-SPKI fits; the former 1024 minimum is rejected at configuration load.
+New DKIM2 keys are exactly `rsa-sha256` and `ed25519-sha256`, in that
+canonical order. A profile may contain at most one credential per algorithm;
+every credential uses its own selector and handle. Composite credentials stored
+by earlier prereleases are covered in
+[Retired post-quantum composite](#retired-post-quantum-composite).
 
 DKIM2 mode supports only these commands:
 
@@ -180,8 +172,7 @@ DKIM2 mode supports only these commands:
 - `--create --domain ... [--keytype ...]` publishes a new disabled native
   profile and its complete supporting records. A new domain starts with a
   disabled/off policy. `--keytype both` creates distinct RSA and Ed25519
-  credentials, `--keytype composite` only `mldsa44-ed25519-sha512`, and
-  `--keytype all` all three, in canonical order.
+  credentials in canonical order.
 - `--create --resume-generation <G>` explicitly recovers one complete native
   v3 creation with the same domain set, tenant, profile use, algorithms, RSA
   size, and feedback route. It validates all unchanged source records and
@@ -201,11 +192,12 @@ DKIM2 mode supports only these commands:
   both canonical SPKI and PKCS#1 representations of the exact stored key.
 - `--rotate --domain ... --update-dns` rotates exactly one active native
   binding with fresh keys for its current algorithm set. An explicit
-  `--keytype` may extend that set, never shrink it: `--keytype all` on an RSA
-  and Ed25519 binding adds `mldsa44-ed25519-sha512` beside fresh RSA and
-  Ed25519 keys and runs the normal publication, proof, activation, and
-  retirement lifecycle. To extend every binding at once, use the global
-  extension campaign `--auto --keytype all --update-dns` described below.
+  `--keytype` may extend that set and drops only a retired composite key, never
+  RSA or Ed25519: `--keytype both` on an Ed25519-only binding adds RSA, and on
+  a binding with a stored composite key replaces it with fresh RSA and Ed25519
+  keys, through the normal publication, proof, activation, and retirement
+  lifecycle. To change every binding at once, use the global algorithm-set
+  campaign `--auto --keytype <set> --update-dns` described below.
   `--prepare-only` stops after exact LDAP staging and readback, before TSIG or
   DNS access. `--resume-generation <G>` continues only the exact protected
   candidate already stored in LDAP and never generates replacement keys.
@@ -231,21 +223,24 @@ DKIM2 mode supports only these commands:
   identities. A canonical
   owner-only journal resumes the exact purge plan after partial leaf-first
   deletion or restart.
-- `--auto --keytype <set> --update-dns` is the operator-run global extension
-  campaign. It rotates every active native binding (`originator`,
-  `delivery_status`, `ordinary_transit`), due or not, into fresh keys of
-  exactly the requested set in one generation, through the same staging, TSIG
-  publication, proof, activation, and retention path. The set must keep every
-  current algorithm of every binding; a request that would drop one fails
-  closed before any write. Once every binding already carries exactly the
-  requested set, the campaign is idle and behaves like an idle `--auto` run.
-  An interrupted campaign resumes with the same command or through the daily
-  `--auto`; with `--keytype`, the stored candidate must be exactly that
-  extension of every binding. `--dry-run` plans it without writes. Run
-  `--auto --keytype all --update-dns --yes` once to add
-  `mldsa44-ed25519-sha512` beside fresh RSA and Ed25519 keys everywhere. The
-  daily `--auto` without `--keytype` keeps rotating only due bindings with
-  their current sets.
+- `--auto --keytype <set> --update-dns` is the operator-run global
+  algorithm-set campaign (`<set>` is `both`, `rsa`, or `ed25519`). It rotates
+  every active native binding (`originator`, `delivery_status`,
+  `ordinary_transit`), due or not, into fresh keys of exactly the requested set
+  in one generation, through the same staging, TSIG publication, proof,
+  activation, and retention path. The set must keep every current RSA and
+  Ed25519 algorithm of every binding; a request that would drop one fails
+  closed before randomness or any write. The only algorithm the campaign
+  drops is the retired `mldsa44-ed25519-sha512`, so
+  `--auto --keytype both --update-dns --yes` is the one-time removal campaign
+  for composite-carrying generations. Once every binding already carries
+  exactly the requested set, the campaign is idle and behaves like an idle
+  `--auto` run, so a rerun after the removal is a normal no-op. An interrupted
+  campaign resumes with the same command or through the daily `--auto`; with
+  `--keytype`, the stored candidate must be exactly that set for every
+  binding. `--dry-run` plans it without writes. The daily `--auto` without
+  `--keytype` never adds or drops an algorithm and keeps rotating only due
+  bindings with their current sets.
 - `--observe --domain ...` reports the bounded LDAP/DNS lifecycle phase for
   exactly one native binding without performing a write or opening TSIG
   material.
@@ -316,6 +311,44 @@ profile use, rollout, identity, validity, and immutable history are never
 inferred from legacy attributes. Use the separate DKIM2 bootstrap or migration
 tooling for imports; this application creates new native DKIM2 key material.
 
+### Retired post-quantum composite
+
+`v1.0.0-beta.12` and `beta.13` could generate and publish the composite
+`mldsa44-ed25519-sha512`. The DKIM2 post-quantum construction is not settled
+yet, so the composite is retired: it can no longer be created, requested,
+rotated into, or newly published, and `--keytype composite` and
+`--keytype all` were removed (both values now fail at option or configuration
+parsing; use `both`). Run the removal campaign below before deploying a
+DKIM2 signer release that no longer understands the composite.
+
+Composite credentials stored by those prereleases stay readable as a
+transitional exception, so the generation that holds them can still be loaded,
+observed, reconciled, retired, and replaced. Their private material remains
+the id-MLDSA44-Ed25519-SHA512 PKCS#8 encoding (OID 1.3.6.1.5.5.7.6.39) of the
+ML-DSA-44 seed followed by the Ed25519 seed, and their records stay
+`v=DKIM1; k=mldsa44-ed25519-sha512; p=...` without `h=`. To migrate, run the
+removal campaign once:
+
+```text
+--mode dkim2 --auto --keytype both --update-dns --dry-run
+--mode dkim2 --auto --keytype both --update-dns --yes
+```
+
+It rebuilds every active native binding into a successor with fresh RSA and
+Ed25519 keys only (see `--auto --keytype` above). The composite TXT records of
+the replaced generation stay published like every other predecessor record:
+they are never deleted by the campaign and leave DNS only through the normal
+value-aware retirement path. Until that campaign has run, the daily `--auto`
+keeps working on the composite generation, but a binding that becomes due
+while it still holds a composite key blocks the daily campaign with an error
+that points to the removal campaign, because the retired key cannot be
+regenerated. `--rotate --domain ...` likewise requires `--keytype both` for
+such a binding.
+
+`dkim2.max_attribute_bytes` keeps its minimum of 2048: retained generations
+may still hold the 1365-byte composite SPKI, and a smaller bound would make
+them unreadable and block their replacement, observation, and retention.
+
 ## Usage
 
 ```bash
@@ -345,8 +378,7 @@ Common options include:
 - `--mode` (`opendkim` or `dkim2`)
 - `--domain` / `-D`
 - `--selectorname` / `-s`
-- `--keytype` (`both`, `rsa`, or `ed25519`; DKIM2 mode also `composite` and
-  `all`, which legacy OpenDKIM mode rejects)
+- `--keytype` (`both`, `rsa`, or `ed25519`)
 - `--update-dns`
 - `--prepare-only`
 - `--resume-generation <G>`

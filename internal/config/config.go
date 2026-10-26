@@ -448,9 +448,12 @@ func (c DKIM2Config) validate() error {
 	if c.MaxGenerationEntries < 6 || c.MaxGenerationEntries > 1000000 {
 		return errors.New("dkim2.max_generation_entries must be between 6 and 1000000")
 	}
-	// The lower bound admits the largest public SPKI any signing algorithm
-	// stores (the 1365-byte mldsa44-ed25519-sha512 key), up to the model's
-	// 2 KiB SPKI ceiling.
+	// The lower bound admits the largest public SPKI any stored credential
+	// may carry, up to the model's 2 KiB SPKI ceiling. New keys are RSA or
+	// Ed25519 only, but retained generations may still hold 1365-byte
+	// SPKIs of the retired mldsa44-ed25519-sha512 algorithm; a smaller bound
+	// would make those generations unreadable and block their replacement,
+	// observation, and retention.
 	if c.MaxAttributeBytes < 2048 || c.MaxAttributeBytes > 1<<20 {
 		return errors.New("dkim2.max_attribute_bytes must be between 2048 and 1048576")
 	}
