@@ -35,6 +35,8 @@ const (
 	DKIMKeyTypeED25519
 	DKIMKeyTypeBoth
 	DKIMKeyTypeRevoked
+	// DKIMKeyTypeAll selects RSA, Ed25519, and pure ML-DSA-44 in DKIM2 mode.
+	DKIMKeyTypeAll
 )
 
 func (t DKIMKeyType) String() string {
@@ -47,6 +49,8 @@ func (t DKIMKeyType) String() string {
 		return "both"
 	case DKIMKeyTypeRevoked:
 		return "revoked"
+	case DKIMKeyTypeAll:
+		return "all"
 	default:
 		return "unknown"
 	}
@@ -62,14 +66,21 @@ func ParseDKIMKeyType(s string) (DKIMKeyType, error) {
 		return DKIMKeyTypeBoth, nil
 	case "revoked":
 		return DKIMKeyTypeRevoked, nil
-	case "composite", "all":
-		// These selected the retired DKIM2 mldsa44-ed25519-sha512
-		// algorithm and are no longer accepted.
-		return DKIMKeyTypeUnknown, fmt.Errorf("key type %q was removed with the retired mldsa44-ed25519-sha512 algorithm; use both, rsa, or ed25519", s)
+	case "all":
+		return DKIMKeyTypeAll, nil
+	case "composite":
+		// This selected the retired DKIM2 mldsa44-ed25519-sha512 algorithm
+		// and is no longer accepted.
+		return DKIMKeyTypeUnknown, fmt.Errorf("key type %q was removed with the retired mldsa44-ed25519-sha512 algorithm; "+
+			"use all for RSA, Ed25519, and ML-DSA-44 in dkim2 mode, or both, rsa, or ed25519", s)
 	default:
 		return DKIMKeyTypeUnknown, fmt.Errorf("unsupported key type %q", s)
 	}
 }
+
+// RequiresDKIM2 reports whether the key type selects an algorithm that only
+// DKIM2 mode supports; legacy OpenDKIM cannot manage ML-DSA-44 keys.
+func (t DKIMKeyType) RequiresDKIM2() bool { return t == DKIMKeyTypeAll }
 
 type DKIMActiveState int
 

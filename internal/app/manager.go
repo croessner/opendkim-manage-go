@@ -70,7 +70,12 @@ type Manager struct {
 
 var errConfirmationRequired = errors.New("confirmation required; use --yes for non-interactive writes or --interactive")
 
+// NewManager constructs the legacy OpenDKIM manager. A key type that selects a
+// DKIM2-only algorithm fails before any LDAP client is constructed.
 func NewManager(cfg *config.Config, opts *cli.Options) (*Manager, error) {
+	if keyType := opts.EffectiveKeyType(cfg.KeyType); keyType.RequiresDKIM2() {
+		return nil, fmt.Errorf("key type %s requires --mode dkim2", keyType)
+	}
 	ldapClient, err := ldapstore.NewClient(cfg)
 	if err != nil {
 		return nil, err

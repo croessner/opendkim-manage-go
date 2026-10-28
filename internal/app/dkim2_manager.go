@@ -760,7 +760,8 @@ func (m *DKIM2Manager) verifyCredential(credential dkim2model.Credential, domain
 }
 
 // algorithms maps the effective key type to the canonical generatable
-// algorithm set; the retired composite algorithm is never requested.
+// algorithm set: all selects RSA, Ed25519, and ML-DSA-44. The retired
+// composite algorithm is never requested.
 func (m *DKIM2Manager) algorithms() ([]dkim2model.Algorithm, error) {
 	switch m.opts.EffectiveKeyType(m.cfg.KeyType) {
 	case types.DKIMKeyTypeRSA:
@@ -769,6 +770,8 @@ func (m *DKIM2Manager) algorithms() ([]dkim2model.Algorithm, error) {
 		return []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}, nil
 	case types.DKIMKeyTypeBoth:
 		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256}, nil
+	case types.DKIMKeyTypeAll:
+		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256, dkim2model.AlgorithmMLDSA44}, nil
 	default:
 		return nil, errors.New("unsupported DKIM2 key type")
 	}

@@ -29,6 +29,11 @@ const (
 	AlgorithmRSASHA256 Algorithm = "rsa-sha256"
 	// AlgorithmEd25519SHA256 identifies Ed25519 with SHA-256.
 	AlgorithmEd25519SHA256 Algorithm = "ed25519-sha256"
+	// AlgorithmMLDSA44 identifies pure FIPS 204 ML-DSA-44. Private keys are
+	// stored in the seed-only PKCS#8 form (OID 2.16.840.1.101.3.4.3.17) and
+	// DNS records carry the raw 1312-byte FIPS 204 public-key encoding. The
+	// signer, not this lifecycle manager, binds the DKIM2 context string.
+	AlgorithmMLDSA44 Algorithm = "mldsa44"
 	// AlgorithmMLDSA44Ed25519SHA512 identifies the LAMPS composite
 	// ML-DSA-44 plus Ed25519 algorithm over SHA-512. It is retired: the
 	// DKIM2 post-quantum construction is not settled, so no key of this
@@ -45,17 +50,21 @@ const (
 var ErrRetiredAlgorithm = errors.New("DKIM2 binding carries a retired algorithm")
 
 // algorithmOrder is the canonical order of every recognized algorithm:
-// rsa-sha256, ed25519-sha256, then the retired mldsa44-ed25519-sha512. It is
-// the single owner of algorithm ordering.
+// rsa-sha256, ed25519-sha256, mldsa44, then the retired
+// mldsa44-ed25519-sha512. It is the single owner of algorithm ordering; the
+// retired algorithm sorts last so the relative order of every stored
+// credential set is unchanged.
 var algorithmOrder = [...]Algorithm{
-	AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44Ed25519SHA512,
+	AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44, AlgorithmMLDSA44Ed25519SHA512,
 }
 
 // MaxCredentialsPerProfile is the largest credential set of one stored
-// profile: one credential per recognized algorithm. It still counts the
-// retired algorithm, because a stored profile may hold RSA, Ed25519, and a
-// retired composite credential until it is replaced.
-const MaxCredentialsPerProfile = len(algorithmOrder)
+// profile, matching the DKIM2 datasource bound of at most one credential per
+// algorithm and three per profile. A profile holds either RSA, Ed25519, and
+// ML-DSA-44, or a stored RSA, Ed25519, and retired composite set; a replaced
+// profile never keeps the retired composite, so no valid profile combines it
+// with ML-DSA-44.
+const MaxCredentialsPerProfile = 3
 
 // CompareAlgorithms orders two algorithms by the canonical algorithm order;
 // unknown values sort after every known algorithm.
@@ -309,6 +318,8 @@ func (a Algorithm) DNSKeyType() (string, bool) {
 		return "rsa", true
 	case AlgorithmEd25519SHA256:
 		return "ed25519", true
+	case AlgorithmMLDSA44:
+		return string(AlgorithmMLDSA44), true
 	case AlgorithmMLDSA44Ed25519SHA512:
 		return string(AlgorithmMLDSA44Ed25519SHA512), true
 	default:
@@ -331,13 +342,14 @@ func AlgorithmForDNSKeyType(keyType string, present bool) (Algorithm, bool) {
 }
 
 // DNSHashAllowed reports whether a key record's h= value is acceptable for
-// the algorithm. RSA and Ed25519 records may declare sha256; the composite
-// algorithm fixes its hash, so its records carry no h= tag.
+// the algorithm. RSA and Ed25519 records may declare sha256; ML-DSA-44 and
+// the composite algorithm fix their hashing, so their records carry no h=
+// tag.
 func (a Algorithm) DNSHashAllowed(hash string, present bool) bool {
 	switch a {
 	case AlgorithmRSASHA256, AlgorithmEd25519SHA256:
 		return !present || hash == "sha256"
-	case AlgorithmMLDSA44Ed25519SHA512:
+	case AlgorithmMLDSA44, AlgorithmMLDSA44Ed25519SHA512:
 		return !present
 	default:
 		return false
@@ -346,7 +358,8 @@ func (a Algorithm) DNSHashAllowed(hash string, present bool) bool {
 
 // DNSKeyRecord renders the canonical DNS-01 key-record content for one
 // algorithm and its DNS p= bytes. RSA and Ed25519 keep their established
-// h=sha256 form; the composite record omits h=. A retired composite record is
+// h=sha256 form; ML-DSA-44 and composite records omit h=, so an ML-DSA-44
+// record is exactly "v=DKIM1; k=mldsa44; p=<base64>". A retired composite record is
 // rendered only as the exact expectation of an already stored credential for
 // reconciliation, observation, proof, and value-aware retirement; no new
 // composite credential exists to publish because none is ever generated.
@@ -356,7 +369,7 @@ func DNSKeyRecord(algorithm Algorithm, public []byte) (string, error) {
 		return "", ErrInvalid
 	}
 	hash := "; h=sha256"
-	if algorithm == AlgorithmMLDSA44Ed25519SHA512 {
+	if !algorithm.DNSHashAllowed("sha256", true) {
 		hash = ""
 	}
 	return "v=DKIM1; k=" + keyType + hash + "; p=" + base64.StdEncoding.EncodeToString(public), nil

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -43,6 +44,8 @@ func GenerateKeyPair(algorithm Algorithm, rsaBits int, random io.Reader) (*KeyPa
 		return GenerateRSAKeyPair(rsaBits, random)
 	case AlgorithmEd25519SHA256:
 		return GenerateEd25519KeyPair(random)
+	case AlgorithmMLDSA44:
+		return GenerateMLDSA44KeyPair(random)
 	default:
 		return nil, ErrInvalid
 	}
@@ -174,6 +177,8 @@ func validateKeyRelationship(algorithm Algorithm, private, public any) ([]byte, 
 			return nil, ErrInvalid
 		}
 		return bytes.Clone(typedPublic), nil
+	case *mldsa.PrivateKey:
+		return validateMLDSA44Relationship(algorithm, typedPrivate, public)
 	default:
 		return nil, ErrInvalid
 	}
@@ -285,7 +290,9 @@ func (*KeyPair) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, k
 // MarshalJSON emits an empty object without key material.
 func (*KeyPair) MarshalJSON() ([]byte, error) { return json.Marshal(struct{}{}) }
 
-// clearPrivateKey best-effort clears mutable private-key storage.
+// clearPrivateKey best-effort clears mutable private-key storage. An
+// *mldsa.PrivateKey keeps its seed and expansion inside crypto/mldsa and
+// exposes no mutable storage, so it is released rather than cleared.
 func clearPrivateKey(key crypto.PrivateKey) {
 	switch typed := key.(type) {
 	case ed25519.PrivateKey:

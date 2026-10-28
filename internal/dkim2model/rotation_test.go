@@ -469,6 +469,8 @@ func activeBindingGeneration(t *testing.T, generation uint64, algorithms ...Algo
 		switch algorithm {
 		case AlgorithmRSASHA256:
 			label = "rsa"
+		case AlgorithmMLDSA44:
+			label = "ml"
 		case AlgorithmMLDSA44Ed25519SHA512:
 			label = "pq"
 		}

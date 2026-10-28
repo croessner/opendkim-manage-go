@@ -348,12 +348,12 @@ func TestDKIM2ObservationRetiresCompositePredecessorRecords(t *testing.T) {
 	}
 }
 
-// TestRemovedCompositeKeyTypesAreRejected proves --keytype composite and all
-// fail closed at option parsing with guidance toward the remaining values.
+// TestRemovedCompositeKeyTypesAreRejected proves --keytype composite fails
+// closed at option parsing with guidance toward the remaining values.
 func TestRemovedCompositeKeyTypesAreRejected(t *testing.T) {
-	for _, keyType := range []string{"composite", "all", "ALL"} {
+	for _, keyType := range []string{"composite", "COMPOSITE"} {
 		opts, err := cli.Parse([]string{"--mode", "dkim2", "--auto", "--update-dns", "--keytype", keyType})
-		if err == nil || opts != nil || !strings.Contains(err.Error(), "use both") {
+		if err == nil || opts != nil || !strings.Contains(err.Error(), "use all") || !strings.Contains(err.Error(), "both") {
 			t.Fatalf("--keytype %s accepted: %v", keyType, err)
 		}
 	}

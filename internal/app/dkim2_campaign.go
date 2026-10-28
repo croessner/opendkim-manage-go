@@ -13,7 +13,7 @@ import (
 // errRetiredAlgorithmDue tells the operator that a binding due for rotation
 // still carries the retired composite key, which cannot be regenerated.
 var errRetiredAlgorithmDue = errors.New("DKIM2 rotation is blocked: a binding carries the retired mldsa44-ed25519-sha512 algorithm; " +
-	"run --auto --keytype both --update-dns once to replace it with RSA and Ed25519 keys")
+	"run --auto --keytype both --update-dns (or --keytype all to add ML-DSA-44) once to replace it")
 
 type campaignDNSRecord struct {
 	zone   string
@@ -106,7 +106,9 @@ func (m *DKIM2Manager) runAutomaticCampaign(ctx context.Context, result *RunResu
 // retired composite algorithm fails closed with operator guidance. With
 // --keytype the operator requests one global algorithm-set campaign: every
 // active binding rotates into the requested set, which must keep every
-// current RSA and Ed25519 algorithm and drops only the retired composite.
+// current RSA, Ed25519, and ML-DSA-44 algorithm and drops only the retired
+// composite. --keytype all is the campaign that extends every binding with
+// an mldsa44 credential.
 func (m *DKIM2Manager) planAutomaticCampaign(current *dkim2model.Generation, history dkim2store.RetainedHistory) (*dkim2model.Generation, error) {
 	limits := configuredDKIM2RotationLimits(m.cfg.DKIM2, m.opts.Size)
 	if m.opts.KeyType != "" {
@@ -119,7 +121,7 @@ func (m *DKIM2Manager) planAutomaticCampaign(current *dkim2model.Generation, his
 			Identifiers: history, Random: m.random, Limits: limits,
 		})
 		if err != nil {
-			return nil, errors.New("DKIM2 algorithm-set campaign would drop an RSA or Ed25519 algorithm or its candidate is invalid")
+			return nil, errors.New("DKIM2 algorithm-set campaign would drop an RSA, Ed25519, or ML-DSA-44 algorithm or its candidate is invalid")
 		}
 		return candidate, nil
 	}

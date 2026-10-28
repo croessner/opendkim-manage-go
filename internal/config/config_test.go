@@ -478,3 +478,21 @@ func TestValidateDKIM2RotationRangesAndDistinctProofEndpoints(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateKeyTypeAllAndRemovedComposite proves global.keytype accepts all
+// (RSA, Ed25519, and ML-DSA-44 in dkim2 mode) and still rejects the removed
+// composite value with guidance.
+func TestValidateKeyTypeAllAndRemovedComposite(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.LDAP.URI = "ldaps://ldap.example.org/ou=dkim,dc=example"
+	cfg.Global.KeyType = "all"
+	if err := cfg.Validate(); err != nil || cfg.KeyType != types.DKIMKeyTypeAll {
+		t.Fatalf("global.keytype all = %v, %v", cfg.KeyType, err)
+	}
+	cfg = defaultConfig()
+	cfg.LDAP.URI = "ldaps://ldap.example.org/ou=dkim,dc=example"
+	cfg.Global.KeyType = "composite"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "use all") {
+		t.Fatalf("global.keytype composite accepted: %v", err)
+	}
+}

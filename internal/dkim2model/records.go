@@ -3,6 +3,7 @@ package dkim2model
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"time"
@@ -254,6 +255,8 @@ func canonicalDNSPublicBytes(algorithm Algorithm, publicSPKI []byte) ([]byte, er
 			return nil, ErrInvalid
 		}
 		return bytes.Clone(public), nil
+	case *mldsa.PublicKey:
+		return mldsa44DNSPublicBytes(algorithm, public)
 	default:
 		return nil, ErrInvalid
 	}

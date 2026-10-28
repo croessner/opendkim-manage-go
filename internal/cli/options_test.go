@@ -192,3 +192,16 @@ func TestParseModeOverrideIsExactAndOptional(t *testing.T) {
 		}
 	}
 }
+
+// TestParseAcceptsKeyTypeAllForTheMLDSA44Campaign proves --keytype all is
+// normalized and selects the DKIM2-only RSA, Ed25519, and ML-DSA-44 set.
+func TestParseAcceptsKeyTypeAllForTheMLDSA44Campaign(t *testing.T) {
+	opts, err := Parse([]string{"--mode", "dkim2", "--auto", "--update-dns", "--keytype", "ALL", "--dry-run"})
+	if err != nil {
+		t.Fatalf("parse --keytype all: %v", err)
+	}
+	if opts.KeyType != "all" || opts.EffectiveKeyType(types.DKIMKeyTypeBoth) != types.DKIMKeyTypeAll ||
+		!opts.EffectiveKeyType(types.DKIMKeyTypeBoth).RequiresDKIM2() {
+		t.Fatalf("--keytype all was not retained: %q", opts.KeyType)
+	}
+}

@@ -18,7 +18,7 @@ global:
   # dark|light
   terminal_background: dark
 
-  # both|rsa|ed25519
+  # both|rsa|ed25519; dkim2 mode also all (rsa, ed25519, and mldsa44)
   keytype: both
 
   # Maximum number of revoked keys retained
@@ -70,8 +70,9 @@ dkim2:
 
   # Every effective LDAP/model safety bound is explicit and overrideable.
   max_generation_entries: 131072
-  # Minimum 2048: retained generations may still hold the 1365-byte SPKI of
-  # the retired mldsa44-ed25519-sha512 algorithm.
+  # Minimum 2048: an mldsa44 public SPKI is 1334 bytes, and retained
+  # generations may still hold the 1365-byte SPKI of the retired
+  # mldsa44-ed25519-sha512 algorithm.
   max_attribute_bytes: 65536
   max_dataset_bytes: 1073741824
   max_ldap_requests: 262144

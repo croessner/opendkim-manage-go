@@ -31,7 +31,10 @@ the complete operation-bound `dkim2-datasource-v3` wire format.
 - Incomplete history, ambiguous bindings, unexpected higher roots, arithmetic
   exhaustion, algorithm-set changes, uncertain LDAP results, and DNS conflicts
   fail closed before the next write.
-- New keys use only `rsa-sha256` and `ed25519-sha256`. The retired
+- New keys use only `rsa-sha256`, `ed25519-sha256`, and pure ML-DSA-44
+  `mldsa44`; see [ML-DSA-44 algorithm](#ml-dsa-44-algorithm). A profile holds
+  at most one credential per algorithm and at most three credentials, and
+  its selectors are unique across all algorithms. The retired
   `mldsa44-ed25519-sha512` composite is recognized transitionally for stored
   data only; see [Retired composite algorithm](#retired-composite-algorithm).
 - A retained generation 1 from the pre-custody bootstrap may use the bound
@@ -228,13 +231,15 @@ Manual rotation uses:
 ```
 
 It accepts exactly one canonical domain, no selector or wildcard scope, no
-CNAME behavior, and no force option. A `--keytype` override (`both`, `rsa`,
-or `ed25519`) may equal the binding's current algorithm set or extend it and
-may drop only the retired composite, never RSA or Ed25519: `--keytype both`
-on an Ed25519 binding stages fresh RSA and Ed25519 keys, and on a binding that
-still stores a composite credential stages fresh RSA and Ed25519 keys without
-it. Without `--keytype`, a binding holding a composite credential fails closed
-with guidance, because the retired key cannot be regenerated. Every current
+CNAME behavior, and no force option. A `--keytype` override (`all`, `both`,
+`rsa`, or `ed25519`) may equal the binding's current algorithm set or extend
+it and may drop only the retired composite, never RSA, Ed25519, or
+ML-DSA-44: `--keytype both` on an Ed25519 binding stages fresh RSA and
+Ed25519 keys, `--keytype all` on a dual binding additionally stages a fresh
+ML-DSA-44 key, and on a binding that still stores a composite credential
+either stages fresh generatable keys without it. Without `--keytype`, a
+binding holding a composite credential fails closed with guidance, because
+the retired key cannot be regenerated. Every current
 credential is still replaced. Lifecycle classification accepts exactly the
 added algorithms and the dropped retired one; every new credential needs its
 own fresh selector, handle, and key material of the same binding, and none may
@@ -275,15 +280,17 @@ missing RRset reports `reconciled`; an exact no-op reports `idle`. With the
 default configuration, a binding becomes due after 30 days.
 
 `--auto --keytype <set> --update-dns` turns one automatic run into the global
-algorithm-set campaign; `<set>` is `both`, `rsa`, or `ed25519`. It keeps every
+algorithm-set campaign; `<set>` is `all`, `both`, `rsa`, or `ed25519`. It keeps every
 precondition above and the same pending-candidate resume, staging,
 publication, proof, single commit-and-current, and retention path. Instead of
 selecting due bindings, it freezes every active native binding and replaces
 each one completely with fresh keys, selectors, and handles of exactly the
-requested set. The request must contain every RSA and Ed25519 algorithm of
-every binding; any binding that would lose one rejects the complete campaign
-before randomness, staging, TSIG, or DNS access. The retired composite is the
-only algorithm a campaign drops. When every binding already carries exactly
+requested set. The request must contain every RSA, Ed25519, and ML-DSA-44
+algorithm of every binding; any binding that would lose one rejects the
+complete campaign before randomness, staging, TSIG, or DNS access.
+`--keytype all` is therefore the campaign that extends every active binding
+with one fresh `mldsa44` credential beside fresh RSA and Ed25519 keys. The
+retired composite is the only algorithm a campaign drops. When every binding already carries exactly
 the requested set, no generation is created and the run continues as an idle
 automatic run, so a repeated campaign never rotates again. Campaign successor
 validation accepts a replaced profile only when every successor algorithm is
@@ -338,12 +345,61 @@ and exact directory names before applying the fragment.
 Current DNS reconciliation completes and proves all current records before an
 idle or reconciled run enters this retention phase.
 
+### ML-DSA-44 Algorithm
+
+`mldsa44` is pure FIPS 204 ML-DSA-44 and a generatable algorithm. It is
+ordered after `ed25519-sha256` and before the retired composite, and it is
+requested only through the `all` key type, which selects RSA, Ed25519, and
+ML-DSA-44 together. Legacy OpenDKIM mode rejects `all`.
+
+Generation reads exactly one 32-byte seed from the injected randomness source
+(the operating-system CSPRNG in production) and derives the key with
+`mldsa.NewPrivateKey(mldsa.MLDSA44(), seed)`; an all-zero seed fails closed.
+Custody and publication use exactly these encodings:
+
+- Private material is the unencrypted seed-only PKCS#8 DER produced by
+  `x509.MarshalPKCS8PrivateKey(*mldsa.PrivateKey)`: version 0, OID
+  2.16.840.1.101.3.4.3.17 without parameters, and a privateKey octet string
+  holding `[0] IMPLICIT` the 32-byte seed (54 bytes in total). The stored
+  value must re-marshal byte for byte, so expanded, seed-plus-expanded,
+  trailing, or other-parameter-set encodings are rejected.
+- Public material is the canonical PKIX SubjectPublicKeyInfo DER of the same
+  OID (1334 bytes). The seed must derive exactly this public key.
+- The DNS record is `v=DKIM1; k=mldsa44; p=<base64>` without `h=`, where
+  `p=` is the raw 1312-byte FIPS 204 public-key encoding (1752 base64
+  characters). The TXT value is split into character-strings of at most 254
+  bytes. An `h=` tag, a non-canonical `k=` token, or a different key fails
+  proof, presence, and value-aware retirement checks.
+
+Selectors use the common opaque `dkim2-<24 hex>` allocation for every
+algorithm; the algorithm is not encoded in the selector. Uniqueness is
+enforced within the candidate, across all algorithms of a profile, and
+against retained history. The signer owns ML-DSA signing, including the
+DKIM2 context string; this program never signs.
+
+The extension campaign is:
+
+```text
+--mode dkim2 --auto --keytype all --update-dns --dry-run
+--mode dkim2 --auto --keytype all --update-dns --yes
+```
+
+It replaces every active native binding with fresh RSA, Ed25519, and
+ML-DSA-44 keys in one successor, including a binding that still holds the
+retired composite, through the normal staging, TSIG publication, proof,
+activation, and retention path. The dry-run plans it without writes, a rerun
+after activation is idle, and a stored candidate resumes only with `all` or
+through the daily `--auto`. The daily `--auto` rotates due ML-DSA-44 bindings
+with all three algorithms.
+
 ### Retired Composite Algorithm
 
 `v1.0.0-beta.12` and `beta.13` generated and published
 `mldsa44-ed25519-sha512`. Because the DKIM2 post-quantum construction is not
 settled, the algorithm is retired: no command creates, requests, rotates into,
-or newly publishes it, and the `composite` and `all` key types were removed.
+or newly publishes it, and the `composite` key type was removed. The `all`
+key type was removed together with it and later reintroduced for RSA,
+Ed25519, and pure ML-DSA-44; it never selects the composite.
 The model still recognizes the value transitionally so a generation that
 stores such credentials can be loaded, validated (exact PKCS#8, SPKI, and
 seed-to-public-key agreement), observed, reconciled, retired, and replaced.
@@ -358,7 +414,8 @@ The one-time removal campaign is:
 ```
 
 It rebuilds every active native binding of a composite-carrying current
-generation into one successor with fresh RSA and Ed25519 keys only, through the
+generation into one successor with fresh RSA and Ed25519 keys only (or, with
+`--keytype all`, fresh RSA, Ed25519, and ML-DSA-44 keys), through the
 normal staging, TSIG publication, proof, activation, and retention path. The
 dry-run plans it without writes. A rerun after activation is idle. The
 composite TXT records of the replaced generation are predecessor records like
