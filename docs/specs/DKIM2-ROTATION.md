@@ -170,6 +170,12 @@ age.
 
 ## Commands And Authorization
 
+The DNS-only Draft-09 Domain Policy Record command
+(`--domain-policy strict|none|show`) is independent of key generations and is
+specified in [DKIM2-DOMAIN-POLICY.md](DKIM2-DOMAIN-POLICY.md). It shares the
+TSIG write path, update-zone resolution, fresh-readback reconciliation, proof
+bounds, write authorization, run deadline, and mutation fence described here.
+
 Explicit creation recovery uses the original complete domain scope and
 configuration plus the exact stored successor number:
 

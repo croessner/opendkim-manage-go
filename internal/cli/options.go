@@ -11,6 +11,35 @@ import (
 	"github.com/croessner/opendkim-manage-go/internal/types"
 )
 
+// DomainPolicyAction is the closed --domain-policy vocabulary for the
+// DNS-only Draft-09 Domain Policy Record command.
+type DomainPolicyAction string
+
+const (
+	// DomainPolicyStrict publishes the managed "v=DKIM1; f=strict" record.
+	DomainPolicyStrict DomainPolicyAction = "strict"
+	// DomainPolicyNone withdraws only the managed record.
+	DomainPolicyNone DomainPolicyAction = "none"
+	// DomainPolicyShow reads the authoritative and recursive state.
+	DomainPolicyShow DomainPolicyAction = "show"
+)
+
+// Set reports whether a --domain-policy action was requested.
+func (a DomainPolicyAction) Set() bool { return a != "" }
+
+// Writes reports whether the action mutates DNS.
+func (a DomainPolicyAction) Writes() bool { return a == DomainPolicyStrict || a == DomainPolicyNone }
+
+// parseDomainPolicyAction accepts only the exact lowercase action names.
+func parseDomainPolicyAction(value string) (DomainPolicyAction, error) {
+	switch action := DomainPolicyAction(value); action {
+	case DomainPolicyStrict, DomainPolicyNone, DomainPolicyShow:
+		return action, nil
+	default:
+		return "", errors.New("--domain-policy must be strict, none, or show")
+	}
+}
+
 type Options struct {
 	Mode                       types.Mode
 	ModeSet                    bool
@@ -36,6 +65,7 @@ type Options struct {
 	Auto                       bool
 	PrintDNS                   bool
 	Observe                    bool
+	DomainPolicy               DomainPolicyAction
 	AcceptAnyDomain            bool
 	ExpireAfter                *int
 	DeleteDelay                *int
@@ -67,7 +97,7 @@ type Options struct {
 func Parse(args []string) (*Options, error) {
 	o := &Options{}
 	fs := pflag.NewFlagSet("opendkim-manage", pflag.ContinueOnError)
-	var mode string
+	var mode, domainPolicy string
 	var resumeGeneration, retireGeneration, rollbackFromGeneration string
 	for _, argument := range args {
 		if strings.HasPrefix(argument, "--attest-") && strings.Contains(argument, "=") {
@@ -100,6 +130,7 @@ func Parse(args []string) (*Options, error) {
 	fs.BoolVarP(&o.Auto, "auto", "a", false, "Shortcut for add-missing,add-new,rotate,delete")
 	fs.BoolVar(&o.PrintDNS, "print-dns", false, "Print public DNS information")
 	fs.BoolVar(&o.Observe, "observe", false, "Observe bounded DKIM2 lifecycle state")
+	fs.StringVar(&domainPolicy, "domain-policy", "", "DKIM2 Domain Policy Record for --domain: strict, none, or show (DNS only)")
 	fs.BoolVar(&o.AcceptAnyDomain, "accept-any-domain", false, "Do not fail for unknown domains in print-dns")
 
 	var exp int
@@ -154,6 +185,12 @@ func Parse(args []string) (*Options, error) {
 		o.Mode = parsedMode
 	}
 	var err error
+	if fs.Lookup("domain-policy").Changed {
+		o.DomainPolicy, err = parseDomainPolicyAction(domainPolicy)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if o.ResumeGenerationSet = fs.Lookup("resume-generation").Changed; o.ResumeGenerationSet {
 		o.ResumeGeneration, err = parseGenerationArgument(resumeGeneration)
 		if err != nil {
@@ -219,7 +256,7 @@ func (o *Options) Validate() error {
 	}
 
 	commands := 0
-	for _, enabled := range []bool{o.List, o.Create, o.Delete, o.Age != nil, o.Active, o.TestKey, o.Rotate, o.AddMissing, o.AddNew, o.PrintDNS, o.Observe, o.Auto, o.RetireGenerationSet, o.RollbackFromGenerationSet} {
+	for _, enabled := range []bool{o.List, o.Create, o.Delete, o.Age != nil, o.Active, o.TestKey, o.Rotate, o.AddMissing, o.AddNew, o.PrintDNS, o.Observe, o.Auto, o.RetireGenerationSet, o.RollbackFromGenerationSet, o.DomainPolicy.Set()} {
 		if enabled {
 			commands++
 		}
@@ -272,7 +309,31 @@ func (o *Options) Validate() error {
 	if o.anyRetirementAttestation() && !o.RetireGenerationSet {
 		return errors.New("retirement attestations require --retire-generation")
 	}
+	return o.validateDomainPolicy()
+}
 
+// validateDomainPolicy keeps the DNS-only policy command narrow: it needs a
+// domain, no selector or key scope, --update-dns exactly for writes, and no
+// write controls for show. Write authorization stays with the mode manager.
+func (o *Options) validateDomainPolicy() error {
+	if !o.DomainPolicy.Set() {
+		return nil
+	}
+	if _, err := parseDomainPolicyAction(string(o.DomainPolicy)); err != nil {
+		return err
+	}
+	if len(o.Domains) == 0 {
+		return errors.New("--domain-policy requires --domain")
+	}
+	if len(o.Selectors) != 0 || o.KeyType != "" || o.AcceptAnyDomain || o.ForceActive {
+		return errors.New("--domain-policy forbids selector, key type, and force scope")
+	}
+	if o.DomainPolicy.Writes() && !o.UpdateDNS {
+		return errors.New("--domain-policy strict and none require --update-dns")
+	}
+	if !o.DomainPolicy.Writes() && (o.UpdateDNS || o.DryRun || o.Yes || o.Interactive) {
+		return errors.New("--domain-policy show is read-only and forbids --update-dns, --dry-run, --yes, and --interactive")
+	}
 	return nil
 }
 
@@ -283,7 +344,7 @@ func (o *Options) ValidateForMode(mode types.Mode) error {
 	}
 	if mode == types.ModeOpenDKIM {
 		if o.RetireGenerationSet || o.RollbackFromGenerationSet || o.ResumeGenerationSet ||
-			o.ResumeRetirement || o.PrepareOnly || o.Observe || o.anyRetirementAttestation() {
+			o.ResumeRetirement || o.PrepareOnly || o.Observe || o.DomainPolicy.Set() || o.anyRetirementAttestation() {
 			return errors.New("DKIM2 lifecycle controls are invalid in opendkim mode")
 		}
 		if o.Rotate && (len(o.Domains) > 0 || len(o.Selectors) > 0) {

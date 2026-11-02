@@ -18,10 +18,13 @@ import (
 	"github.com/croessner/opendkim-manage-go/internal/dkim2model"
 )
 
-// ExpectedTXT identifies one absolute DKIM TXT owner and its preferred canonical content.
+// ExpectedTXT identifies one absolute DKIM TXT owner, its preferred canonical
+// content, and the record kind whose validation and RRset rules apply. The
+// zero Kind is RecordKindKey, so key-record expectations keep their contract.
 type ExpectedTXT struct {
 	Owner   string
 	Content string
+	Kind    RecordKind
 }
 
 const expectedTXTRedacted = "<redacted DKIM2 DNS expectation>"
@@ -251,10 +254,20 @@ func NewRotationPublisher(cfg *config.Config) (*RotationPublisher, error) {
 // ResolveUpdateZone selects the exact authoritative SOA-bearing zone for one
 // canonical signing domain without loading TSIG material or sending an update.
 func (p *RotationPublisher) ResolveUpdateZone(ctx context.Context, logicalZone string) (string, error) {
-	if p == nil || ctx == nil || p.soaLookup == nil || !eligibleUpdateZone(logicalZone) {
+	if p == nil {
 		return "", ErrPublishUncertain
 	}
-	resolved, _, err := resolveUpdateTargetWithLookup(ctx, logicalZone, "", p.soaLookup)
+	return resolveAuthoritativeUpdateZone(ctx, logicalZone, p.soaLookup)
+}
+
+// resolveAuthoritativeUpdateZone walks from the logical zone towards the root
+// and returns the first SOA-bearing zone that still encloses the logical zone.
+// It is the single owner of strict update-zone selection for every record kind.
+func resolveAuthoritativeUpdateZone(ctx context.Context, logicalZone string, soaLookup func(context.Context, string) (bool, error)) (string, error) {
+	if ctx == nil || soaLookup == nil || !eligibleUpdateZone(logicalZone) {
+		return "", ErrPublishUncertain
+	}
+	resolved, _, err := resolveUpdateTargetWithLookup(ctx, logicalZone, "", soaLookup)
 	if err != nil {
 		return "", fmt.Errorf("%w: authoritative update zone unavailable", ErrPublishUncertain)
 	}
@@ -265,8 +278,18 @@ func (p *RotationPublisher) ResolveUpdateZone(ctx context.Context, logicalZone s
 	return resolved, nil
 }
 
+// lookupAuthoritativeSOA asks the configured primary whether one candidate is a zone apex.
 func (p *RotationPublisher) lookupAuthoritativeSOA(ctx context.Context, candidate string) (bool, error) {
-	if p == nil || ctx == nil || p.exchange == nil || p.queryTimeout < time.Second {
+	if p == nil {
+		return false, ErrPublishUncertain
+	}
+	return queryAuthoritativeSOA(ctx, candidate, p.primary, p.queryTimeout, p.exchange)
+}
+
+// queryAuthoritativeSOA performs one bounded non-recursive TCP SOA query and
+// classifies it strictly; referrals and non-authoritative answers fail closed.
+func queryAuthoritativeSOA(ctx context.Context, candidate, primary string, timeout time.Duration, exchange dnsExchange) (bool, error) {
+	if ctx == nil || exchange == nil || timeout < time.Second {
 		return false, ErrPublishUncertain
 	}
 	owner := dns.Fqdn(candidate)
@@ -276,9 +299,9 @@ func (p *RotationPublisher) lookupAuthoritativeSOA(ctx context.Context, candidat
 	query := new(dns.Msg)
 	query.SetQuestion(owner, dns.TypeSOA)
 	query.RecursionDesired = false
-	queryCtx, cancel := context.WithTimeout(ctx, p.queryTimeout)
+	queryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	response, err := p.exchange(queryCtx, &dns.Client{Net: "tcp", Timeout: p.queryTimeout}, query, p.primary)
+	response, err := exchange(queryCtx, &dns.Client{Net: "tcp", Timeout: timeout}, query, primary)
 	if err != nil {
 		return false, fmt.Errorf("%w: authoritative SOA exchange failed", ErrPublishUncertain)
 	}
@@ -319,6 +342,9 @@ func (p *RotationPublisher) PublishIfAbsent(ctx context.Context, zone string, ex
 	if p == nil || p.lookup == nil {
 		return 0, errors.New("DKIM2 DNS publisher is unavailable")
 	}
+	if expected.Kind != RecordKindKey {
+		return 0, errors.New("invalid absolute DKIM2 DNS zone or owner")
+	}
 	if err := validateZoneOwner(zone, expected); err != nil {
 		return 0, err
 	}
@@ -333,30 +359,74 @@ func (p *RotationPublisher) PublishIfAbsent(ctx context.Context, zone string, ex
 	if err != nil {
 		return 0, err
 	}
-	secret, err := p.loadTSIG(p.tsigFile)
+	writer := tsigWriter{
+		primary: p.primary, keyName: p.tsigName, keyFile: p.tsigFile, algorithm: p.tsigAlgorithm,
+		timeout: p.queryTimeout, loadTSIG: p.loadTSIG, exchange: p.exchange,
+	}
+	outcome, err := writer.send(ctx, msg)
 	if err != nil {
-		return 0, errors.New("load TSIG credential failed")
+		return 0, err
+	}
+	authenticatedSuccess := outcome.exchangeErr == nil && validateRotationUpdateResponse(outcome.response, msg) == nil
+	return p.reconcileWrite(ctx, expected, authenticatedSuccess)
+}
+
+// tsigWriter carries the non-secret metadata of one TSIG-authenticated TCP
+// DNS UPDATE path. The secret is loaded only inside send.
+type tsigWriter struct {
+	primary   string
+	keyName   string
+	keyFile   string
+	algorithm string
+	timeout   time.Duration
+	loadTSIG  func(string) ([]byte, error)
+	exchange  dnsExchange
+}
+
+// tsigExchangeOutcome is the raw result of one signed exchange, kept for
+// reconciliation by a fresh authoritative readback.
+type tsigExchangeOutcome struct {
+	response    *dns.Msg
+	exchangeErr error
+}
+
+// send loads the TSIG secret for exactly one write, signs the message, sends
+// it once over TCP, and clears every secret copy it controls before returning.
+// A returned error means the TSIG setup failed and nothing was sent.
+func (w tsigWriter) send(ctx context.Context, message *dns.Msg) (tsigExchangeOutcome, error) {
+	if w.loadTSIG == nil || w.exchange == nil || message == nil {
+		return tsigExchangeOutcome{}, errors.New("complete TSIG configuration is required")
+	}
+	secret, err := w.loadTSIG(w.keyFile)
+	if err != nil {
+		return tsigExchangeOutcome{}, errors.New("load TSIG credential failed")
 	}
 	defer clear(secret)
-	if len(secret) == 0 || p.tsigName == "." {
-		return 0, errors.New("complete TSIG configuration is required")
+	if len(secret) == 0 || w.keyName == "." {
+		return tsigExchangeOutcome{}, errors.New("complete TSIG configuration is required")
 	}
 	secretText := string(secret)
 	defer func() { secretText = "" }()
-	msg.SetTsig(p.tsigName, p.tsigAlgorithm, 300, time.Now().Unix())
-	client := &dns.Client{Net: "tcp", Timeout: p.queryTimeout, TsigSecret: map[string]string{p.tsigName: secretText}}
-	writeCtx, cancel := context.WithTimeout(ctx, p.queryTimeout)
-	response, exchangeErr := p.exchange(writeCtx, client, msg, p.primary)
+	message.SetTsig(w.keyName, w.algorithm, 300, time.Now().Unix())
+	client := &dns.Client{Net: "tcp", Timeout: w.timeout, TsigSecret: map[string]string{w.keyName: secretText}}
+	writeCtx, cancel := context.WithTimeout(ctx, w.timeout)
+	response, exchangeErr := w.exchange(writeCtx, client, message, w.primary)
 	cancel()
-	client.TsigSecret[p.tsigName] = ""
+	client.TsigSecret[w.keyName] = ""
 	client.TsigSecret = nil
-	authenticatedSuccess := exchangeErr == nil && validateRotationUpdateResponse(response, msg) == nil
-	return p.reconcileWrite(ctx, expected, authenticatedSuccess)
+	return tsigExchangeOutcome{response: response, exchangeErr: exchangeErr}, nil
 }
 
 // reconcileWrite performs one fresh authoritative readback and never retries a write.
 func (p *RotationPublisher) reconcileWrite(ctx context.Context, expected ExpectedTXT, authenticatedSuccess bool) (PublishResult, error) {
 	state, err := p.lookup(ctx, expected)
+	return classifyWriteReadback(state, err, authenticatedSuccess)
+}
+
+// classifyWriteReadback maps one fresh authoritative readback after a
+// create-style write into the closed publication result. It is shared by every
+// record kind so that a lost or rejected write is never retried.
+func classifyWriteReadback(state ProofState, err error, authenticatedSuccess bool) (PublishResult, error) {
 	if err != nil {
 		if errors.Is(err, ErrPublishConflict) {
 			return 0, ErrPublishConflict
@@ -389,7 +459,13 @@ func buildCreateIfAbsentMessage(zone, owner, content string, ttl int) (*dns.Msg,
 	return msg, nil
 }
 
+// classifyProofResponse classifies one direct proof readback. Key records keep
+// the single-answer equivalence rule; the Domain Policy kind delegates to the
+// one candidate-aware classifier so that ignored TXT records never block proof.
 func classifyProofResponse(response *dns.Msg, expected ExpectedTXT, channel ProofChannel) (ProofState, error) {
+	if expected.Kind == RecordKindDomainPolicy {
+		return classifyDomainPolicyProof(response, expected, channel)
+	}
 	if response == nil || !response.Response || response.Truncated || response.Rcode != dns.RcodeSuccess || len(response.Question) != 1 ||
 		response.Question[0].Name != expected.Owner || response.Question[0].Qtype != dns.TypeTXT ||
 		response.Question[0].Qclass != dns.ClassINET {
@@ -451,8 +527,23 @@ func classifyPresenceResponse(response *dns.Msg, expected ExpectedTXT) (ProofSta
 	return ProofAbsent, nil
 }
 
+// validateExpectedTXT applies the content contract of the expectation's record
+// kind: key records must parse as closed DKIM key records, the Domain Policy
+// kind must be exactly the managed record at its _domainkey owner.
 func validateExpectedTXT(expected ExpectedTXT) error {
-	if !absoluteCanonicalName(expected.Owner) || validateDKIMContent(expected.Content) != nil {
+	if !absoluteCanonicalName(expected.Owner) {
+		return errors.New("invalid DKIM2 DNS expectation")
+	}
+	switch expected.Kind {
+	case RecordKindKey:
+		if validateDKIMContent(expected.Content) != nil {
+			return errors.New("invalid DKIM2 DNS expectation")
+		}
+	case RecordKindDomainPolicy:
+		if !validDomainPolicyExpectation(expected) {
+			return errors.New("invalid DKIM2 DNS expectation")
+		}
+	default:
 		return errors.New("invalid DKIM2 DNS expectation")
 	}
 	return nil

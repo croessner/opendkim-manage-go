@@ -254,6 +254,15 @@ DKIM2 mode supports only these commands:
 - `--observe --domain ...` reports the bounded LDAP/DNS lifecycle phase for
   exactly one native binding without performing a write or opening TSIG
   material.
+- `--domain-policy strict|none|show --domain ...` manages the Draft-09
+  Section 3.8 Domain Policy Record `_domainkey.<domain>. TXT "v=DKIM1; f=strict"`
+  in DNS only; it never reads or writes LDAP. `strict` publishes the managed
+  record, `none` withdraws only that exact record, and `show` reports the
+  authoritative and recursive state without TSIG. `strict` and `none` require
+  `--update-dns` plus `--yes`, `--interactive`, or `--dry-run`; `show` rejects
+  all three. Foreign or ambiguous `v=DKIM1` records at the owner are never
+  changed and stop the run before any write; other TXT records there are
+  preserved. See [the formal specification](docs/specs/DKIM2-DOMAIN-POLICY.md).
 - `--retire-generation <G-old> --domain ... --update-dns` removes only the
   exact predecessor TXT values after the minimum overlap and all seven external
   operator attestations have been revalidated. Partial progress continues only
@@ -315,6 +324,26 @@ All seven attestations are boolean flags. After partial or response-uncertain
 deletion, the only continuation is the same authorized command with
 `--resume-retirement`. The program rechecks every precondition and never
 recreates an old value that authoritative DNS proves absent.
+
+The Domain Policy Record is applied explicitly per domain:
+
+```bash
+opendkim-manage --mode dkim2 --domain-policy strict \
+  --domain example.test --domain other.example.test --update-dns --dry-run
+opendkim-manage --mode dkim2 --domain-policy show --domain example.test
+```
+
+Before `strict` the command prints an advisory: `f=strict` removes the upward
+Authentic From match for exactly that domain, so Draft-09 verifiers fail mail
+whose From domain is that domain when its only DKIM2 signatures use a
+subdomain `d=` (`from_subdomain_forbidden`). The tool cannot see every
+signer, including third-party senders on subdomains; confirm that none relies
+on the upward match before publishing. Every domain is resolved and
+classified before the first write. Each write is one TSIG-signed update
+guarded by the exact observed TXT RRset, keeps the observed TXT TTL, and is
+followed by a fresh authoritative readback; it is never retried. `strict` is
+then proven on the authoritative and recursive channels, while `none` only
+reports the recursive state. Rerunning the same command converges.
 
 There is no automatic conversion from legacy OpenDKIM objects. Tenant,
 profile use, rollout, identity, validity, and immutable history are never
@@ -425,6 +454,7 @@ Primary commands are mutually exclusive:
 - `--print-dns`
 - `--auto`
 - `--observe`
+- `--domain-policy strict|none|show`
 - `--retire-generation <G>`
 - `--rollback-from-generation <G>`
 

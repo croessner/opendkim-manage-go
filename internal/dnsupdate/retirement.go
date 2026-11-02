@@ -212,7 +212,7 @@ func (r *RotationRetirer) DeleteExact(ctx context.Context, zone string, expected
 	if r == nil || r.observe == nil || r.loadTSIG == nil || r.exchange == nil {
 		return 0, ErrDeleteUncertain
 	}
-	if err := validateZoneOwner(zone, expected); err != nil {
+	if expected.Kind != RecordKindKey || validateZoneOwner(zone, expected) != nil {
 		return 0, errors.New("invalid DKIM2 DNS retirement request")
 	}
 	state, observedContent, err := r.resolveExisting(ctx, expected)
@@ -244,30 +244,16 @@ func (r *RotationRetirer) DeleteExact(ctx context.Context, zone string, expected
 	if err != nil {
 		return 0, err
 	}
-	secret, err := r.loadTSIG(r.tsigFile)
+	writer := tsigWriter{
+		primary: r.primary, keyName: r.tsigName, keyFile: r.tsigFile, algorithm: r.tsigAlgorithm,
+		timeout: r.queryTimeout, loadTSIG: r.loadTSIG, exchange: r.exchange,
+	}
+	outcome, err := writer.send(ctx, message)
 	if err != nil {
-		return 0, errors.New("load TSIG credential failed")
+		return 0, err
 	}
-	defer clear(secret)
-	if len(secret) == 0 || r.tsigName == "." {
-		return 0, errors.New("complete TSIG configuration is required")
-	}
-	secretText := string(secret)
-	defer func() { secretText = "" }()
-	message.SetTsig(r.tsigName, r.tsigAlgorithm, 300, time.Now().Unix())
-	client := &dns.Client{
-		Net:        "tcp",
-		Timeout:    r.queryTimeout,
-		TsigSecret: map[string]string{r.tsigName: secretText},
-	}
-	writeCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
-	response, exchangeErr := r.exchange(writeCtx, client, message, r.primary)
-	cancel()
-	client.TsigSecret[r.tsigName] = ""
-	client.TsigSecret = nil
-
-	authenticatedResponse := exchangeErr == nil && validateRotationUpdateAuthentication(response, message) == nil
-	lostResponse := response == nil
+	authenticatedResponse := outcome.exchangeErr == nil && validateRotationUpdateAuthentication(outcome.response, message) == nil
+	lostResponse := outcome.response == nil
 	return r.reconcileDelete(ctx, expected, authenticatedResponse, lostResponse)
 }
 
@@ -286,6 +272,13 @@ func (r *RotationRetirer) resolveExisting(ctx context.Context, expected Expected
 // reconcileDelete classifies one fresh authoritative readback and never retries a write.
 func (r *RotationRetirer) reconcileDelete(ctx context.Context, expected ExpectedTXT, authenticatedResponse, lostResponse bool) (DeleteResult, error) {
 	state, err := r.observe(ctx, expected)
+	return classifyDeleteReadback(state, err, authenticatedResponse, lostResponse)
+}
+
+// classifyDeleteReadback maps one fresh authoritative readback after a
+// value-aware delete into the closed retirement result. It is shared by every
+// record kind so that a lost or rejected delete is never retried.
+func classifyDeleteReadback(state PresenceState, err error, authenticatedResponse, lostResponse bool) (DeleteResult, error) {
 	if err != nil {
 		return 0, mapDeletePresenceError(state, err)
 	}
@@ -321,7 +314,7 @@ func (*RotationRetirer) MarshalJSON() ([]byte, error) { return json.Marshal(stru
 
 // buildDeleteExactMessage binds a TXT-only RRset deletion to its complete expected value.
 func buildDeleteExactMessage(zone string, expected ExpectedTXT) (*dns.Msg, error) {
-	if err := validateZoneOwner(zone, expected); err != nil {
+	if expected.Kind != RecordKindKey || validateZoneOwner(zone, expected) != nil {
 		return nil, errors.New("invalid DKIM2 DNS exact-delete request")
 	}
 	value := &dns.TXT{
@@ -348,32 +341,47 @@ func observeChannel(ctx context.Context, expected ExpectedTXT, channel ProofChan
 
 // observeChannelContent returns bounded state plus the exact compatible TXT value.
 func observeChannelContent(ctx context.Context, expected ExpectedTXT, channel ProofChannel, address string, timeout time.Duration, exchange dnsExchange) (PresenceState, string, error) {
-	if err := validateExpectedTXT(expected); err != nil || strings.TrimSpace(address) == "" || timeout <= 0 || exchange == nil ||
-		(channel != ProofAuthoritative && channel != ProofRecursive) {
+	if err := validateExpectedTXT(expected); err != nil {
 		return PresenceUncertain, "", ErrPresenceUncertain
 	}
-	if err := ctx.Err(); err != nil {
+	response, err := exchangeChannelTXT(ctx, expected.Owner, channel, address, timeout, exchange)
+	if err != nil {
 		return PresenceUncertain, "", err
 	}
+	return classifyChannelPresenceContent(response, expected, channel)
+}
+
+// exchangeChannelTXT performs one bounded direct TCP TXT query under the
+// channel's recursion contract and rejects a response with a foreign message
+// ID. Cancellation is reported as the context error; every other failure is
+// ErrPresenceUncertain.
+func exchangeChannelTXT(ctx context.Context, owner string, channel ProofChannel, address string, timeout time.Duration, exchange dnsExchange) (*dns.Msg, error) {
+	if strings.TrimSpace(address) == "" || timeout <= 0 || exchange == nil ||
+		(channel != ProofAuthoritative && channel != ProofRecursive) {
+		return nil, ErrPresenceUncertain
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	query := new(dns.Msg)
-	query.SetQuestion(expected.Owner, dns.TypeTXT)
+	query.SetQuestion(owner, dns.TypeTXT)
 	query.RecursionDesired = channel == ProofRecursive
 	queryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	response, err := exchange(queryCtx, &dns.Client{Net: "tcp", Timeout: timeout}, query, address)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return PresenceUncertain, "", ctxErr
+			return nil, ctxErr
 		}
 		if queryErr := queryCtx.Err(); queryErr != nil {
-			return PresenceUncertain, "", queryErr
+			return nil, queryErr
 		}
-		return PresenceUncertain, "", ErrPresenceUncertain
+		return nil, ErrPresenceUncertain
 	}
 	if response != nil && response.Id != query.Id {
-		return PresenceUncertain, "", ErrPresenceUncertain
+		return nil, ErrPresenceUncertain
 	}
-	return classifyChannelPresenceContent(response, expected, channel)
+	return response, nil
 }
 
 // classifyObservedPresence maps authoritative evidence into one closed presence state.
@@ -388,35 +396,20 @@ func classifyChannelPresence(response *dns.Msg, expected ExpectedTXT, channel Pr
 }
 
 // classifyChannelPresenceContent preserves an exact compatible value for safe deletion.
+// Key records keep the single-answer equivalence rule; the Domain Policy kind
+// is classified by the one candidate-aware classifier and mapped to the closed
+// presence vocabulary.
 func classifyChannelPresenceContent(response *dns.Msg, expected ExpectedTXT, channel ProofChannel) (PresenceState, string, error) {
-	if response == nil || !response.Response || response.Truncated ||
-		len(response.Question) != 1 || response.Question[0].Name != expected.Owner ||
-		response.Question[0].Qtype != dns.TypeTXT || response.Question[0].Qclass != dns.ClassINET {
+	if expected.Kind == RecordKindDomainPolicy {
+		observation, err := classifyDomainPolicyResponse(response, expected.Owner, channel)
+		state, mappedErr := observation.State.presence(err)
+		return state, "", mappedErr
+	}
+	if !validChannelTXTEnvelope(response, expected.Owner, channel) {
 		return PresenceUncertain, "", ErrPresenceUncertain
 	}
-	switch channel {
-	case ProofAuthoritative:
-		if !response.Authoritative {
-			return PresenceUncertain, "", ErrPresenceUncertain
-		}
-	case ProofRecursive:
-		if response.Authoritative || !response.RecursionAvailable {
-			return PresenceUncertain, "", ErrPresenceUncertain
-		}
-	default:
-		return PresenceUncertain, "", ErrPresenceUncertain
-	}
-	if response.Rcode == dns.RcodeNameError {
-		if negativeSOA(response, expected) && len(response.Answer) == 0 {
-			return PresenceAbsent, "", nil
-		}
-		return PresenceUncertain, "", ErrPresenceUncertain
-	}
-	if response.Rcode != dns.RcodeSuccess {
-		return PresenceUncertain, "", ErrPresenceUncertain
-	}
-	if len(response.Answer) == 0 {
-		if negativeSOA(response, expected) {
+	if state, decided := channelNegativeEvidence(response, expected.Owner); decided {
+		if state == PresenceAbsent {
 			return PresenceAbsent, "", nil
 		}
 		return PresenceUncertain, "", ErrPresenceUncertain
@@ -435,14 +428,56 @@ func classifyChannelPresenceContent(response *dns.Msg, expected ExpectedTXT, cha
 	return PresenceExact, content, nil
 }
 
-// negativeSOA requires one canonical enclosing SOA as reliable negative evidence.
-func negativeSOA(response *dns.Msg, expected ExpectedTXT) bool {
+// validChannelTXTEnvelope validates the response header, the exact TXT
+// question, and the channel's authority and recursion contract shared by every
+// record kind.
+func validChannelTXTEnvelope(response *dns.Msg, owner string, channel ProofChannel) bool {
+	if response == nil || !response.Response || response.Truncated ||
+		len(response.Question) != 1 || response.Question[0].Name != owner ||
+		response.Question[0].Qtype != dns.TypeTXT || response.Question[0].Qclass != dns.ClassINET {
+		return false
+	}
+	switch channel {
+	case ProofAuthoritative:
+		return response.Authoritative
+	case ProofRecursive:
+		return !response.Authoritative && response.RecursionAvailable
+	default:
+		return false
+	}
+}
+
+// channelNegativeEvidence decides every response without answers or with a
+// non-success RCODE: NXDOMAIN and NODATA are absence only with one enclosing
+// SOA; decided is false only for a successful response that carries answers.
+func channelNegativeEvidence(response *dns.Msg, owner string) (PresenceState, bool) {
+	if response.Rcode == dns.RcodeNameError {
+		if negativeSOAForOwner(response, owner) && len(response.Answer) == 0 {
+			return PresenceAbsent, true
+		}
+		return PresenceUncertain, true
+	}
+	if response.Rcode != dns.RcodeSuccess {
+		return PresenceUncertain, true
+	}
+	if len(response.Answer) == 0 {
+		if negativeSOAForOwner(response, owner) {
+			return PresenceAbsent, true
+		}
+		return PresenceUncertain, true
+	}
+	return 0, false
+}
+
+// negativeSOAForOwner requires exactly one canonical enclosing SOA as reliable
+// negative evidence for the owner.
+func negativeSOAForOwner(response *dns.Msg, owner string) bool {
 	if len(response.Ns) != 1 {
 		return false
 	}
 	soa, ok := response.Ns[0].(*dns.SOA)
 	return ok && soa.Hdr.Class == dns.ClassINET && absoluteCanonicalName(soa.Hdr.Name) &&
-		dns.IsSubDomain(soa.Hdr.Name, expected.Owner)
+		dns.IsSubDomain(soa.Hdr.Name, owner)
 }
 
 // mapDeletePresenceError preserves cancellation while translating closed DNS states.

@@ -205,3 +205,61 @@ func TestParseAcceptsKeyTypeAllForTheMLDSA44Campaign(t *testing.T) {
 		t.Fatalf("--keytype all was not retained: %q", opts.KeyType)
 	}
 }
+
+// TestParseDomainPolicyCommandSurface pins the closed --domain-policy matrix.
+func TestParseDomainPolicyCommandSurface(t *testing.T) {
+	accepted := map[string][]string{
+		"strict dry-run":     {"--mode", "dkim2", "--domain-policy", "strict", "--domain", "a.example.test", "--domain", "b.example.test", "--update-dns", "--dry-run"},
+		"strict yes":         {"--domain-policy", "strict", "--domain", "example.test", "--update-dns", "--yes"},
+		"strict interactive": {"--domain-policy", "strict", "--domain", "example.test", "--update-dns", "--interactive"},
+		"none":               {"--domain-policy", "none", "--domain", "example.test", "--update-dns", "--yes"},
+		"show":               {"--domain-policy", "show", "--domain", "example.test"},
+	}
+	for name, args := range accepted {
+		t.Run(name, func(t *testing.T) {
+			opts, err := Parse(args)
+			if err != nil || !opts.DomainPolicy.Set() {
+				t.Fatalf("options=%#v err=%v", opts, err)
+			}
+			if err := opts.ValidateForMode(types.ModeDKIM2); err != nil {
+				t.Fatal(err)
+			}
+			if err := opts.ValidateForMode(types.ModeOpenDKIM); err == nil {
+				t.Fatal("opendkim mode accepted --domain-policy")
+			}
+		})
+	}
+	rejected := map[string][]string{
+		"unknown action":      {"--domain-policy", "Strict", "--domain", "example.test", "--update-dns"},
+		"empty action":        {"--domain-policy=", "--domain", "example.test"},
+		"missing domain":      {"--domain-policy", "strict", "--update-dns", "--yes"},
+		"strict without DNS":  {"--domain-policy", "strict", "--domain", "example.test", "--yes"},
+		"none without DNS":    {"--domain-policy", "none", "--domain", "example.test", "--dry-run"},
+		"show with DNS":       {"--domain-policy", "show", "--domain", "example.test", "--update-dns"},
+		"show with dry-run":   {"--domain-policy", "show", "--domain", "example.test", "--dry-run"},
+		"show with yes":       {"--domain-policy", "show", "--domain", "example.test", "--yes"},
+		"show interactive":    {"--domain-policy", "show", "--domain", "example.test", "--interactive"},
+		"selector scope":      {"--domain-policy", "show", "--domain", "example.test", "--selectorname", "s1"},
+		"key type scope":      {"--domain-policy", "show", "--domain", "example.test", "--keytype", "rsa"},
+		"with create":         {"--domain-policy", "strict", "--create", "--domain", "example.test", "--update-dns"},
+		"with rotate":         {"--domain-policy", "strict", "--rotate", "--domain", "example.test", "--update-dns"},
+		"with observe":        {"--domain-policy", "show", "--observe", "--domain", "example.test"},
+		"with list":           {"--domain-policy", "show", "--list", "--domain", "example.test"},
+		"with prepare-only":   {"--domain-policy", "strict", "--prepare-only", "--domain", "example.test", "--update-dns"},
+		"with resume":         {"--domain-policy", "strict", "--resume-generation", "2", "--domain", "example.test", "--update-dns"},
+		"with retire":         {"--domain-policy", "none", "--retire-generation", "2", "--domain", "example.test", "--update-dns"},
+		"with accept-any":     {"--domain-policy", "show", "--accept-any-domain", "--domain", "example.test"},
+		"with force-active":   {"--domain-policy", "strict", "--force-active", "--domain", "example.test", "--update-dns"},
+		"with rollback":       {"--domain-policy", "strict", "--rollback-from-generation", "3", "--domain", "example.test", "--update-dns"},
+		"with attestation":    {"--domain-policy", "strict", "--attest-backup", "--domain", "example.test", "--update-dns"},
+		"with resume-retire":  {"--domain-policy", "none", "--resume-retirement", "--domain", "example.test", "--update-dns"},
+		"positional argument": {"--domain-policy", "show", "--domain", "example.test", "strict"},
+	}
+	for name, args := range rejected {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse(args); err == nil {
+				t.Fatalf("accepted %q", args)
+			}
+		})
+	}
+}

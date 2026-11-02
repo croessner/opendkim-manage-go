@@ -85,6 +85,8 @@ type DKIM2Manager struct {
 	newRotationProof     func(*config.Config) (dkim2RotationProof, error)
 	newPresenceObserver  func(*config.Config) (dkim2PresenceObserver, error)
 	newRotationRetirer   func(*config.Config) (dkim2RotationRetirer, error)
+	newPolicyPublisher   func(*config.Config) (dkim2DomainPolicyPublisher, error)
+	newPolicyObserver    func(*config.Config) (dkim2DomainPolicyObserver, error)
 	now                  func() time.Time
 	newLifecycleContext  func(time.Duration) (context.Context, context.CancelFunc)
 }
@@ -124,6 +126,12 @@ func NewDKIM2Manager(cfg *config.Config, opts *cli.Options) (*DKIM2Manager, erro
 		},
 		newRotationRetirer: func(cfg *config.Config) (dkim2RotationRetirer, error) {
 			return dnsupdate.NewRotationRetirer(cfg)
+		},
+		newPolicyPublisher: func(cfg *config.Config) (dkim2DomainPolicyPublisher, error) {
+			return dnsupdate.NewDomainPolicyPublisher(cfg)
+		},
+		newPolicyObserver: func(cfg *config.Config) (dkim2DomainPolicyObserver, error) {
+			return dnsupdate.NewPresenceClient(cfg)
 		},
 		now: func() time.Time { return time.Now().UTC() },
 		newLifecycleContext: func(timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -173,7 +181,7 @@ func NewDKIM2Manager(cfg *config.Config, opts *cli.Options) (*DKIM2Manager, erro
 		}
 	}
 	deferredLifecycleDNS := opts.Rotate || opts.Auto || opts.RetireGenerationSet || opts.RollbackFromGenerationSet ||
-		opts.Create && opts.ResumeGenerationSet
+		opts.Create && opts.ResumeGenerationSet || opts.DomainPolicy.Set()
 	if opts.UpdateDNS && !opts.DryRun && !deferredLifecycleDNS {
 		manager.dns, err = dnsupdate.New(cfg)
 		if err != nil {
@@ -208,7 +216,9 @@ func (m *DKIM2Manager) Run() (*RunResult, error) {
 		return nil, err
 	}
 	nativeAdministration := (m.opts.Create || m.opts.Active) && m.cfg.DKIM2.RotationEnabled
-	lifecycle := nativeAdministration || m.opts.Rotate || m.opts.Auto || m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet || m.opts.Observe
+	policyWrite := m.opts.DomainPolicy.Writes()
+	lifecycle := nativeAdministration || m.opts.Rotate || m.opts.Auto || m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet ||
+		m.opts.Observe || m.opts.DomainPolicy.Set()
 	ctx := context.Background()
 	cancel := func() {}
 	if lifecycle {
@@ -227,8 +237,13 @@ func (m *DKIM2Manager) Run() (*RunResult, error) {
 	}
 	defer cancel()
 	ctx = dkim2store.WithLifecycleWorkBudget(ctx, configuredDKIM2StoreLimits(m.cfg.DKIM2))
+	if m.opts.DomainPolicy == cli.DomainPolicyStrict {
+		if err := m.reportDomainPolicyAdvisory(); err != nil {
+			return nil, err
+		}
+	}
 	if (m.opts.Create || m.opts.Active || m.opts.Rotate || m.opts.Auto ||
-		m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet) && !m.opts.DryRun {
+		m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet || policyWrite) && !m.opts.DryRun {
 		if err := m.authorizeWrite(ctx); err != nil {
 			return nil, err
 		}
@@ -237,7 +252,7 @@ func (m *DKIM2Manager) Run() (*RunResult, error) {
 		return nil, errors.New("DKIM2 lifecycle deadline expired")
 	}
 	result := &RunResult{}
-	if nativeAdministration || m.opts.Rotate || m.opts.Auto || m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet {
+	if nativeAdministration || m.opts.Rotate || m.opts.Auto || m.opts.RetireGenerationSet || m.opts.RollbackFromGenerationSet || policyWrite {
 		release, err := dkim2LifecycleMutations.acquire(ctx)
 		if err != nil {
 			return nil, errors.New("DKIM2 lifecycle deadline expired while waiting for the mutation fence")
@@ -257,6 +272,8 @@ func (m *DKIM2Manager) Run() (*RunResult, error) {
 		return result, m.printDNS(ctx)
 	case m.opts.Observe:
 		return result, m.observeLifecycle(ctx, result)
+	case m.opts.DomainPolicy.Set():
+		return result, m.domainPolicy(ctx)
 	case m.opts.Rotate, m.opts.Auto, m.opts.RetireGenerationSet, m.opts.RollbackFromGenerationSet:
 		switch {
 		case m.opts.Rotate:
@@ -287,7 +304,8 @@ func (m *DKIM2Manager) validateCommand() error {
 	if o.AcceptAnyDomain {
 		return errors.New("--accept-any-domain is unsupported in dkim2 mode")
 	}
-	if o.UpdateDNS && !o.Create && !o.Rotate && !o.Auto && !o.RetireGenerationSet && !o.RollbackFromGenerationSet {
+	if o.UpdateDNS && !o.Create && !o.Rotate && !o.Auto && !o.RetireGenerationSet && !o.RollbackFromGenerationSet &&
+		!o.DomainPolicy.Writes() {
 		return errors.New("--update-dns requires a DKIM2 DNS lifecycle command")
 	}
 	domains, err := canonicalUnique(o.Domains, dkim2model.CanonicalDomain)
@@ -303,6 +321,11 @@ func (m *DKIM2Manager) validateCommand() error {
 			if err := dkim2model.ValidateDomainSelector(domains[0], selectorName); err != nil {
 				return errors.New("DKIM2 domain and selector form an invalid DNS owner")
 			}
+		}
+	}
+	if o.DomainPolicy.Set() {
+		if err := validateDomainPolicyScope(o, domains, selectors); err != nil {
+			return err
 		}
 	}
 	if o.Create {
