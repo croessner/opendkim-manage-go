@@ -31,9 +31,9 @@ the complete operation-bound `dkim2-datasource-v3` wire format.
 - Incomplete history, ambiguous bindings, unexpected higher roots, arithmetic
   exhaustion, algorithm-set changes, uncertain LDAP results, and DNS conflicts
   fail closed before the next write.
-- New keys use only `rsa-sha256`, `ed25519-sha256`, and pure ML-DSA-44
+- New keys use only `nistp384-sha384`, `rsa-sha256`, `ed25519-sha256`, and pure ML-DSA-44
   `mldsa44`; see [ML-DSA-44 algorithm](#ml-dsa-44-algorithm). A profile holds
-  at most one credential per algorithm and at most three credentials, and
+  at most one credential per algorithm and at most four credentials, and
   its selectors are unique across all algorithms. The retired
   `mldsa44-ed25519-sha512` composite is recognized transitionally for stored
   data only; see [Retired composite algorithm](#retired-composite-algorithm).
@@ -121,6 +121,7 @@ dkim2:
       password_file: "/run/secrets/dkim2-purge-password"
   max_clock_skew_seconds: 300
   run_timeout_seconds: 86400
+  prepublication_seconds: 300
   proof_poll_interval_seconds: 5
   proof_max_attempts: 3600
   dns_query_timeout_seconds: 5
@@ -237,9 +238,9 @@ Manual rotation uses:
 ```
 
 It accepts exactly one canonical domain, no selector or wildcard scope, no
-CNAME behavior, and no force option. A `--keytype` override (`all`, `both`,
+CNAME behavior, and no force option. A `--keytype` override (`four`, `nistp384`, `nistp384+mldsa44`, `all`, `both`,
 `rsa`, or `ed25519`) may equal the binding's current algorithm set or extend
-it and may drop only the retired composite, never RSA, Ed25519, or
+it and may drop only the retired composite, never RSA, Ed25519, P-384, or
 ML-DSA-44: `--keytype both` on an Ed25519 binding stages fresh RSA and
 Ed25519 keys, `--keytype all` on a dual binding additionally stages a fresh
 ML-DSA-44 key, and on a binding that still stores a composite credential
@@ -286,12 +287,12 @@ missing RRset reports `reconciled`; an exact no-op reports `idle`. With the
 default configuration, a binding becomes due after 30 days.
 
 `--auto --keytype <set> --update-dns` turns one automatic run into the global
-algorithm-set campaign; `<set>` is `all`, `both`, `rsa`, or `ed25519`. It keeps every
+algorithm-set campaign; `<set>` is `four`, `nistp384`, `nistp384+mldsa44`, `all`, `both`, `rsa`, or `ed25519`. It keeps every
 precondition above and the same pending-candidate resume, staging,
 publication, proof, single commit-and-current, and retention path. Instead of
 selecting due bindings, it freezes every active native binding and replaces
 each one completely with fresh keys, selectors, and handles of exactly the
-requested set. The request must contain every RSA, Ed25519, and ML-DSA-44
+requested set. The request must contain every RSA, Ed25519, P-384, and ML-DSA-44
 algorithm of every binding; any binding that would lose one rejects the
 complete campaign before randomness, staging, TSIG, or DNS access.
 `--keytype all` is therefore the campaign that extends every active binding
@@ -351,11 +352,48 @@ and exact directory names before applying the fragment.
 Current DNS reconciliation completes and proves all current records before an
 idle or reconciled run enters this retention phase.
 
+## Draft 11 credentials and publication
+
+The wire baseline is [DKIM2 spec-11, sections 3.2–3.5](https://www.ietf.org/archive/id/draft-ietf-dkim-dkim2-spec-11.txt)
+and [DNS-04, sections 3–5](https://www.ietf.org/archive/id/draft-ietf-dkim-dkim2-dns-04.txt).
+New native records omit deprecated tags. Existing managed RSA and Ed25519
+records with `h=sha256` remain provable. The exact publication and deletion
+checks are stricter than a general message verifier.
+
+The canonical order is RSA, Ed25519, ML-DSA-44, P-384. This preserves existing
+selector positions. A retired composite cannot coexist with either new key
+type. LDAP stores canonical PKCS#8 and SPKI for the same P-384 key. DNS uses
+`v=DKIM1; k=nistp384; p=<base64>` with the 97-byte uncompressed SEC 1 point
+(04 followed by two 48-byte coordinates). Wrong curves, off-curve points,
+compressed points and SPKI in this DNS field fail closed.
+
+Use `nistp384` for new profiles after independent signer and verifier
+qualification, `nistp384+mldsa44` for two independent keys in tests, and
+`four` to extend existing three-key profiles. Deploy compatible readers of
+four credentials before any campaign. The signer owns signature preference.
+The manager never changes a daily job's algorithm set implicitly. RSA issuance
+and activation require at least 3072 bits by local policy. Historical 2048-bit
+keys remain readable for proof and retirement. A rollback source must meet
+current signing policy. Preserve a qualified rollback generation before
+migration. A matching algorithm set alone does not force key replacement.
+
+After initial authoritative and recursive proof, activation, rotation,
+campaigns and forward rollback wait `prepublication_seconds` (default 300)
+and repeat proof before switching. Only initial propagation may poll.
+Final proof queries each owner once per channel and stops immediately on
+NODATA, NXDOMAIN, conflict or uncertainty. The pointer stays unchanged.
+A retry requires fresh initial proof and the complete wait again. Set this interval to cover the zone's negative cache lifetime and
+propagation delay. It must be positive and shorter than the run deadline.
+Budget additional time for generation and DNS polling. The positive TXT TTL
+must fit within retirement overlap. Preserve predecessor records for the
+longest relevant historical TTL, message lifetime and queue delay. Validate
+these externally before explicit retirement. A dry-run never sleeps.
+
 ### ML-DSA-44 Algorithm
 
 `mldsa44` is pure FIPS 204 ML-DSA-44 and a generatable algorithm. It is
 ordered after `ed25519-sha256` and before the retired composite, and it is
-requested only through the `all` key type, which selects RSA, Ed25519, and
+available through `four`, `nistp384+mldsa44`, and the `all` key type, which selects RSA, Ed25519, and
 ML-DSA-44 together. Legacy OpenDKIM mode rejects `all`.
 
 Generation reads exactly one 32-byte seed from the injected randomness source

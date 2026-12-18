@@ -29,7 +29,7 @@ func validFactoryConfig() *config.Config {
 			IdentifierAllocationAttempts: 32, PublicationReadbackAttempts: 8,
 			PublicationReadbackIntervalMillis: 25, LDAPSearchTimeLimitSeconds: 30,
 			LDAPOperationTimeoutSeconds: 60, AuthorityPasswordMaxBytes: 16384,
-			RunTimeoutSeconds: 900, ProofPollIntervalSeconds: 5, ProofMaxAttempts: 60,
+			RunTimeoutSeconds: 900, PrepublicationSeconds: 300, ProofPollIntervalSeconds: 5, ProofMaxAttempts: 60,
 			DNSQueryTimeoutSeconds: 5, RetirementMinOverlapSeconds: 604800,
 			Retention: config.DKIM2RetentionConfig{Enabled: true, MaxGenerations: 12,
 				MinRollbackGenerations: 2, MaxDeleteBatch: 64, MaxJournalBytes: 4096,

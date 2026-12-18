@@ -3,8 +3,8 @@
 Status: source-code implementation contract. This document does not claim a
 deployment, a verifier rollout, or that any subdomain signer has been audited.
 
-Protocol baseline: `draft-ietf-dkim-dkim2-spec-09` Section 3.8 (Domain Policy
-Record) and Section 11.1 (upward Authentic From match). The command extends
+Protocol baseline: `draft-ietf-dkim-dkim2-spec-11` Section 3.9 (Domain Policy
+Record) and `draft-ietf-dkim-dkim2-dns-04` Section 5. The command extends
 only `mode: dkim2`. It is DNS-only: it neither reads nor writes LDAP, never
 touches key generations, campaigns, retention, or key records, and is
 rejected in `mode: opendkim`.
@@ -18,7 +18,7 @@ rejected in `mode: opendkim`.
   character-string; classification compares the concatenated character-strings
   of each TXT record, so a record split differently is still the managed
   record, and `none` removes it with its observed character-strings.
-- The `strict` flag removes the Section 11.1 upward match for exactly that
+- The `strict` flag removes the upward match for exactly that
   domain. It is not inherited by subdomains.
 
 ## Command

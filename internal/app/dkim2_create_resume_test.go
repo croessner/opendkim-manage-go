@@ -19,7 +19,7 @@ func TestDKIM2CreateResumeStoredCandidate(t *testing.T) {
 		t.Run(map[bool]string{true: "dry-run", false: "publish"}[dry], func(t *testing.T) {
 			manager, repository, _ := newRotationHarness(t,
 				rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Create: true, Domains: []string{"example.test", "other.example"}, KeyType: "ed25519", Size: 2048, Yes: true})
+				&cli.Options{Create: true, Domains: []string{"example.test", "other.example"}, KeyType: "ed25519", Size: 3072, Yes: true})
 			defer repository.close()
 			manager.cfg.DKIM2.RotationEnabled = true
 			manager.cfg.DKIM2.ProfileUse = "ordinary_transit"
@@ -67,7 +67,7 @@ func newCreateResumeHarness(t *testing.T, keyType string) (*DKIM2Manager, *fakeR
 	t.Helper()
 	manager, repository, _ := newRotationHarness(t,
 		rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Create: true, Domains: []string{"example.test", "other.example"}, KeyType: keyType, Size: 2048, Yes: true})
+		&cli.Options{Create: true, Domains: []string{"example.test", "other.example"}, KeyType: keyType, Size: 3072, Yes: true})
 	t.Cleanup(repository.close)
 	manager.cfg.DKIM2.RotationEnabled, manager.cfg.DKIM2.ProfileUse = true, "ordinary_transit"
 	repository.fail["commit-switch"] = errors.New("synthetic interruption")
@@ -400,7 +400,7 @@ func TestDKIM2CreateResumeCommitRecovery(t *testing.T) {
 // TestDKIM2CreateResumePreservesAutomaticScope keeps additive disabled work out of automatic key rotation.
 func TestDKIM2CreateResumePreservesAutomaticScope(t *testing.T) {
 	manager, repository, random := newCreateResumeHarness(t, "ed25519")
-	manager.opts = &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048}
+	manager.opts = &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072}
 	if _, err := manager.Run(); err == nil {
 		t.Fatal("automatic rotation accepted additive administrative work")
 	}

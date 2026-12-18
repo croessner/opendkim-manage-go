@@ -137,6 +137,13 @@ func (g *Generation) validate() error {
 			return ErrInvalid
 		}
 		algorithms[credential.Algorithm()] = struct{}{}
+		if _, legacy := algorithms[AlgorithmMLDSA44Ed25519SHA512]; legacy {
+			_, ml := algorithms[AlgorithmMLDSA44]
+			_, ec := algorithms[AlgorithmNISTP384SHA384]
+			if ml || ec {
+				return ErrInvalid
+			}
+		}
 		profileCredentialCount[credential.ProfileID()]++
 		if profileCredentialCount[credential.ProfileID()] > MaxCredentialsPerProfile {
 			return ErrInvalid

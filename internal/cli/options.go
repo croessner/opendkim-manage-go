@@ -53,6 +53,7 @@ type Options struct {
 	Domains                    []string
 	Selectors                  []string
 	Size                       int
+	SizeSet                    bool
 	KeyType                    string
 	TestKey                    bool
 	ConfigPath                 string
@@ -119,7 +120,7 @@ func Parse(args []string) (*Options, error) {
 	fs.StringSliceVarP(&o.Domains, "domain", "D", nil, "A DNS domain name")
 	fs.StringSliceVarP(&o.Selectors, "selectorname", "s", nil, "A selector name")
 	fs.IntVarP(&o.Size, "size", "S", 2048, "Size of DKIM RSA keys")
-	fs.StringVarP(&o.KeyType, "keytype", "k", "", "Key type: both,rsa,ed25519; dkim2 mode also all (rsa,ed25519,mldsa44)")
+	fs.StringVarP(&o.KeyType, "keytype", "k", "", "Key type: both,rsa,ed25519; dkim2 mode also nistp384, nistp384+mldsa44, all (rsa,ed25519,mldsa44), four (all plus nistp384)")
 	fs.BoolVarP(&o.TestKey, "testkey", "t", false, "Check that listed DKIM keys are published and useable")
 	fs.StringVarP(&o.ConfigPath, "config", "f", "/etc/opendkim-manage.yaml", "Path to config file")
 	fs.BoolVarP(&o.AddMissing, "add-missing", "m", false, "Add missing DKIM keys")
@@ -176,6 +177,7 @@ func Parse(args []string) (*Options, error) {
 		o.DeleteDelay = &del
 	}
 	o.MaxRevokedSet = fs.Lookup("max-revoked").Changed
+	o.SizeSet = fs.Lookup("size").Changed
 	o.ModeSet = fs.Lookup("mode").Changed
 	if o.ModeSet {
 		parsedMode, err := types.ParseMode(mode)

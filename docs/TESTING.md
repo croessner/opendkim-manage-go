@@ -151,7 +151,13 @@ substitute. Both paths reject CNAMEs, referrals, truncation, error RCODEs,
 wrong question/owner, multiple logical TXT RRs, wrong algorithm/key, and
 revoked keys.
 
-Run the focused native lifecycle packages with:
+The public-only [DNS-04 fixture](../internal/dnsupdate/testdata/dkim2-dns-04.json)
+contains algorithm names, absolute owners, base64 LDAP SPKI and base64 DNS
+payloads in `Raw`. The loopback TCP harness publishes and proves both records.
+`TestFourCredentialLDAPRoundTrip` covers staged binary custody and restart
+in memory. The isolated slapd gate uses the same four-key successor.
+`TestFourAlgorithmCampaign` interrupts the wait and resumes the
+same multiprofile candidate. Run the focused native lifecycle packages with:
 
 ```bash
 GOEXPERIMENT=runtimesecret go test -mod=vendor \

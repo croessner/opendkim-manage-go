@@ -447,6 +447,11 @@ func PlanForwardRollback(plan ForwardRollbackPlan) (*ForwardRollbackTransition, 
 		plan.Source, sourcePolicy, sourceProfile, sourceCredentials) {
 		return nil, ErrInvalid
 	}
+	for _, credential := range sourceCredentials {
+		if !credential.SigningAllowed() {
+			return nil, ErrInvalid
+		}
+	}
 	candidate, err := rebaseSourceBinding(plan, currentPolicy, currentProfile, sourcePolicy, sourceProfile)
 	if err != nil {
 		return nil, err

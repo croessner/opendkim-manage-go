@@ -150,7 +150,7 @@ func TestAlgorithmVocabularyRetiresComposite(t *testing.T) {
 	if parsed, err := ParseAlgorithm(string(AlgorithmMLDSA44Ed25519SHA512)); err != nil || parsed != AlgorithmMLDSA44Ed25519SHA512 {
 		t.Fatal("stored composite algorithm value no longer parses")
 	}
-	if MaxCredentialsPerProfile != 3 {
+	if MaxCredentialsPerProfile != 4 {
 		t.Fatalf("MaxCredentialsPerProfile = %d", MaxCredentialsPerProfile)
 	}
 	want := []Algorithm{AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44Ed25519SHA512}
@@ -178,7 +178,7 @@ func TestAlgorithmVocabularyRetiresComposite(t *testing.T) {
 		t.Fatalf("stored composite record = %q, %v", record, err)
 	}
 	record, err = DNSKeyRecord(AlgorithmEd25519SHA256, []byte{1, 2, 3})
-	if err != nil || record != "v=DKIM1; k=ed25519; h=sha256; p=AQID" {
+	if err != nil || record != "v=DKIM1; k=ed25519; p=AQID" {
 		t.Fatalf("ed25519 record = %q, %v", record, err)
 	}
 	for keyType, algorithm := range map[string]Algorithm{

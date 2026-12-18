@@ -117,6 +117,9 @@ func (m *DKIM2Manager) continuePreparedRotation(
 		}
 		return m.reportRotation(result, DKIM2OutcomeAlreadyActivated)
 	}
+	if err := checkSigningBinding(stored, binding.tenant, binding.domain, binding.use); err != nil {
+		return err
+	}
 	if dryRun {
 		return m.reportRotationDryRun(result, true)
 	}
@@ -152,6 +155,9 @@ func (m *DKIM2Manager) continuePreparedRotation(
 		return errors.New("DKIM2 DNS proof is pending, conflicting, or uncertain")
 	}
 
+	if err := m.awaitPublication(ctx); err != nil {
+		return err
+	}
 	refreshed, err := m.rotationRepository.LoadPending(ctx, prepared.CandidateNumber(), m.cfg.DKIM2.HistoryLimit)
 	if err != nil {
 		return errors.New("DKIM2 candidate readback before activation is uncertain")
@@ -171,7 +177,7 @@ func (m *DKIM2Manager) continuePreparedRotation(
 	if err != nil || !sameExpectedRecords(records, refreshedRecords) {
 		return errors.New("DKIM2 candidate DNS expectation changed before activation")
 	}
-	if err := proof.ProveAll(ctx, refreshedRecords); err != nil {
+	if err := proof.ProveAllOnce(ctx, refreshedRecords); err != nil {
 		return errors.New("DKIM2 final DNS proof is pending, conflicting, or uncertain")
 	}
 

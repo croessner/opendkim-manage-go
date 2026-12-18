@@ -53,7 +53,7 @@ type RotationLimits struct {
 // Validate rejects absent or internally inconsistent operational limits.
 func (l RotationLimits) Validate() error {
 	if l.RotateAfter <= 0 || l.MaximumClockSkew < 0 || l.AllocationAttempts <= 0 ||
-		l.RSABits < MinRSABits || l.RSABits > MaxRSABits || l.RSABits%8 != 0 || l.MaximumBindings <= 0 {
+		l.RSABits < MinSigningRSABits || l.RSABits > MaxRSABits || l.RSABits%8 != 0 || l.MaximumBindings <= 0 {
 		return ErrInvalid
 	}
 	return nil
@@ -150,7 +150,7 @@ func PlanRotation(plan RotationPlan) (*Generation, error) {
 		return nil, ErrInvalid
 	}
 	if slices.Contains(requested, AlgorithmRSASHA256) &&
-		(plan.RSABits < MinRSABits || plan.RSABits > MaxRSABits || plan.RSABits%8 != 0) {
+		(plan.RSABits < MinSigningRSABits || plan.RSABits > MaxRSABits || plan.RSABits%8 != 0) {
 		return nil, ErrInvalid
 	}
 

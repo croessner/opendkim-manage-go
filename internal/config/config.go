@@ -61,6 +61,7 @@ type DKIM2Config struct {
 	AuthorityPasswordMaxBytes         int                  `mapstructure:"authority_password_max_bytes" yaml:"authority_password_max_bytes"`
 	AuthorityPasswordPreserveNewline  bool                 `mapstructure:"authority_password_preserve_trailing_newline" yaml:"authority_password_preserve_trailing_newline"`
 	MaxClockSkewSeconds               int                  `mapstructure:"max_clock_skew_seconds" yaml:"max_clock_skew_seconds"`
+	PrepublicationSeconds             int                  `mapstructure:"prepublication_seconds" yaml:"prepublication_seconds"`
 	RunTimeoutSeconds                 int                  `mapstructure:"run_timeout_seconds" yaml:"run_timeout_seconds"`
 	ProofPollIntervalSeconds          int                  `mapstructure:"proof_poll_interval_seconds" yaml:"proof_poll_interval_seconds"`
 	ProofMaxAttempts                  int                  `mapstructure:"proof_max_attempts" yaml:"proof_max_attempts"`
@@ -164,7 +165,7 @@ func defaultConfig() Config {
 			IdentifierAllocationAttempts: 32, PublicationReadbackAttempts: 8,
 			PublicationReadbackIntervalMillis: 25, LDAPSearchTimeLimitSeconds: 30,
 			LDAPOperationTimeoutSeconds: 60, AuthorityPasswordMaxBytes: 16 << 10,
-			MaxClockSkewSeconds: 300, RunTimeoutSeconds: 86400,
+			MaxClockSkewSeconds: 300, RunTimeoutSeconds: 86400, PrepublicationSeconds: 300,
 			ProofPollIntervalSeconds: 5, ProofMaxAttempts: 3600,
 			DNSQueryTimeoutSeconds: 5, RetirementMinOverlapSeconds: 604800,
 			Retention: DKIM2RetentionConfig{Enabled: true, MaxGenerations: 12, MinRollbackGenerations: 2, MaxDeleteBatch: 64,
@@ -385,6 +386,9 @@ func (c *Config) ValidateForMode(mode types.Mode) error {
 	if _, err := types.ParseMode(string(mode)); err != nil {
 		return fmt.Errorf("global.mode: %w", err)
 	}
+	if mode == types.ModeDKIM2 && c.DNS.TTL > c.DKIM2.RetirementMinOverlapSeconds {
+		return errors.New("DKIM2 DNS TTL exceeds retirement overlap")
+	}
 	if mode == types.ModeDKIM2 || c.DKIM2.configured() {
 		if err := c.DKIM2.validate(); err != nil {
 			return err
@@ -493,6 +497,9 @@ func (c DKIM2Config) validate() error {
 	}
 	if c.RunTimeoutSeconds < 30 || c.RunTimeoutSeconds > 86400 {
 		return errors.New("dkim2.run_timeout_seconds must be between 30 and 86400")
+	}
+	if c.PrepublicationSeconds < 1 || c.PrepublicationSeconds >= c.RunTimeoutSeconds {
+		return errors.New("dkim2.prepublication_seconds must be positive and below run_timeout_seconds")
 	}
 	if c.ProofPollIntervalSeconds < 1 || c.ProofPollIntervalSeconds > 300 {
 		return errors.New("dkim2.proof_poll_interval_seconds must be between 1 and 300")

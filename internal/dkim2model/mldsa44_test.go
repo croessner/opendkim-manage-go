@@ -235,18 +235,19 @@ func TestAlgorithmVocabularyAddsMLDSA44(t *testing.T) {
 	if !AlgorithmMLDSA44.DNSHashAllowed("", false) || AlgorithmMLDSA44.DNSHashAllowed("sha256", true) {
 		t.Fatal("mldsa44 records must omit h=")
 	}
-	record, err := DNSKeyRecord(AlgorithmMLDSA44, []byte{1, 2, 3})
-	if err != nil || record != "v=DKIM1; k=mldsa44; p=AQID" || strings.Contains(record, "h=") {
+	raw := bytes.Repeat([]byte{1}, MLDSA44PublicKeyBytes)
+	record, err := DNSKeyRecord(AlgorithmMLDSA44, raw)
+	if err != nil || record != "v=DKIM1; k=mldsa44; p="+base64.StdEncoding.EncodeToString(raw) || strings.Contains(record, "h=") {
 		t.Fatalf("mldsa44 record = %q, %v", record, err)
 	}
-	if MaxCredentialsPerProfile != 3 {
+	if MaxCredentialsPerProfile != 4 {
 		t.Fatalf("MaxCredentialsPerProfile = %d", MaxCredentialsPerProfile)
 	}
 }
 
 // TestGenerationAcceptsAllThreeGeneratableCredentials proves a profile may hold
 // distinct RSA, Ed25519, and ML-DSA-44 credentials and that the generation
-// bound rejects a fourth credential.
+// model rejects a retired composite alongside pure ML-DSA-44.
 func TestGenerationAcceptsAllThreeGeneratableCredentials(t *testing.T) {
 	generation := activeBindingGeneration(t, 7, allAlgorithms...)
 	defer func() { _ = generation.Close() }()
@@ -296,7 +297,7 @@ func TestGenerationAcceptsAllThreeGeneratableCredentials(t *testing.T) {
 	if err := builder.AddProfileWithKeys(profile, four, policy, materials); err == nil {
 		if built, buildErr := builder.Build(); buildErr == nil {
 			_ = built.Close()
-			t.Fatal("profile with four credentials accepted")
+			t.Fatal("profile mixing retired composite and ML-DSA-44 accepted")
 		}
 	}
 }

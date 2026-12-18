@@ -292,7 +292,7 @@ dkim2:
 		cfg.DKIM2.PublicationReadbackIntervalMillis != 25 ||
 		cfg.DKIM2.LDAPSearchTimeLimitSeconds != 30 ||
 		cfg.DKIM2.LDAPOperationTimeoutSeconds != 60 || cfg.DKIM2.AuthorityPasswordMaxBytes != 16384 ||
-		cfg.DKIM2.MaxClockSkewSeconds != 300 || cfg.DKIM2.RunTimeoutSeconds != 86400 ||
+		cfg.DKIM2.MaxClockSkewSeconds != 300 || cfg.DKIM2.PrepublicationSeconds != 300 || cfg.DKIM2.RunTimeoutSeconds != 86400 ||
 		cfg.DKIM2.ProofPollIntervalSeconds != 5 || cfg.DKIM2.ProofMaxAttempts != 3600 ||
 		cfg.DKIM2.DNSQueryTimeoutSeconds != 5 || cfg.DKIM2.RetirementMinOverlapSeconds != 604800 ||
 		!cfg.DKIM2.Retention.Enabled || cfg.DKIM2.Retention.MaxGenerations != 12 ||
@@ -335,6 +335,7 @@ dkim2:
   authority_password_preserve_trailing_newline: true
   max_clock_skew_seconds: 120
   run_timeout_seconds: 7200
+  prepublication_seconds: 120
   proof_poll_interval_seconds: 3
   proof_max_attempts: 240
   dns_query_timeout_seconds: 4
@@ -351,7 +352,7 @@ dkim2:
 	if err != nil {
 		t.Fatalf("load overridden DKIM2 limits: %v", err)
 	}
-	if cfg.DKIM2.RotateAfterDays != 31 || cfg.DKIM2.HistoryLimit != 256 || cfg.DKIM2.MaxCampaignBindings != 128 ||
+	if cfg.DKIM2.PrepublicationSeconds != 120 || cfg.DKIM2.RotateAfterDays != 31 || cfg.DKIM2.HistoryLimit != 256 || cfg.DKIM2.MaxCampaignBindings != 128 ||
 		cfg.DKIM2.MaxGenerationEntries != 8192 || cfg.DKIM2.MaxAttributeBytes != 32768 ||
 		cfg.DKIM2.MaxDatasetBytes != 16777216 || cfg.DKIM2.MaxLDAPRequests != 4096 ||
 		cfg.DKIM2.MaxLDAPBytes != 33554432 || cfg.DKIM2.MaxRetainedRootVisits != 512 ||
@@ -456,6 +457,9 @@ func TestValidateDKIM2RotationRangesAndDistinctProofEndpoints(t *testing.T) {
 		{name: "LDAP operation timeout", mutate: func(c *Config) { c.DKIM2.LDAPOperationTimeoutSeconds = 0 }},
 		{name: "authority password bytes", mutate: func(c *Config) { c.DKIM2.AuthorityPasswordMaxBytes = 0 }},
 		{name: "skew", mutate: func(c *Config) { c.DKIM2.MaxClockSkewSeconds = 3601 }},
+		{name: "zero wait", mutate: func(c *Config) { c.DKIM2.PrepublicationSeconds = 0 }},
+		{name: "wait reaches timeout", mutate: func(c *Config) { c.DKIM2.PrepublicationSeconds = c.DKIM2.RunTimeoutSeconds }},
+		{name: "TTL exceeds overlap", mutate: func(c *Config) { c.DNS.TTL = c.DKIM2.RetirementMinOverlapSeconds + 1 }},
 		{name: "run timeout", mutate: func(c *Config) { c.DKIM2.RunTimeoutSeconds = 29 }},
 		{name: "poll", mutate: func(c *Config) { c.DKIM2.ProofPollIntervalSeconds = 301 }},
 		{name: "attempts", mutate: func(c *Config) { c.DKIM2.ProofMaxAttempts = 0 }},

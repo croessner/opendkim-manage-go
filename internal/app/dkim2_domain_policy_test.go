@@ -359,3 +359,8 @@ func TestNewDKIM2ManagerDefersTSIGForDomainPolicyWrites(t *testing.T) {
 		t.Fatal("control case did not read the missing TSIG file")
 	}
 }
+
+// ProveAllOnce records a single final proof using the same scripted outcome.
+func (f *fakePolicyProof) ProveAllOnce(ctx context.Context, records []dnsupdate.ExpectedTXT) error {
+	return f.ProveAll(ctx, records)
+}

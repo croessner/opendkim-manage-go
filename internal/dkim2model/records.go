@@ -2,7 +2,9 @@ package dkim2model
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
@@ -226,6 +228,16 @@ func (p Policy) WithActivation(status RecordStatus, rollout Rollout) (Policy, er
 	)
 }
 
+// SigningAllowed applies local issuance policy without rejecting retained history.
+func (c Credential) SigningAllowed() bool {
+	if c.algorithm != AlgorithmRSASHA256 {
+		return c.algorithm.Generatable()
+	}
+	key, err := x509.ParsePKIXPublicKey(c.publicSPKI)
+	pub, ok := key.(*rsa.PublicKey)
+	return err == nil && ok && pub.N.BitLen() >= MinSigningRSABits
+}
+
 // canonicalDNSPublicBytes validates canonical SPKI and returns DNS p= bytes.
 func canonicalDNSPublicBytes(algorithm Algorithm, publicSPKI []byte) ([]byte, error) {
 	if algorithm == AlgorithmMLDSA44Ed25519SHA512 {
@@ -255,10 +267,34 @@ func canonicalDNSPublicBytes(algorithm Algorithm, publicSPKI []byte) ([]byte, er
 			return nil, ErrInvalid
 		}
 		return bytes.Clone(public), nil
+	case *ecdsa.PublicKey:
+		return p384DNSBytes(algorithm, public)
 	case *mldsa.PublicKey:
 		return mldsa44DNSPublicBytes(algorithm, public)
 	default:
 		return nil, ErrInvalid
+	}
+}
+
+// p384DNSBytes validates the named curve before exporting the SEC 1 point.
+func p384DNSBytes(a Algorithm, key *ecdsa.PublicKey) ([]byte, error) {
+	if a != AlgorithmNISTP384SHA384 || key == nil || key.Curve != elliptic.P384() {
+		return nil, ErrInvalid
+	}
+	return key.Bytes()
+}
+
+// ValidDNSPayload checks raw point and fixed-size post-quantum wire constraints.
+// Legacy key forms are compared against the exact credential during proof.
+func (a Algorithm) ValidDNSPayload(raw []byte) bool {
+	switch a {
+	case AlgorithmNISTP384SHA384:
+		_, err := ecdsa.ParseUncompressedPublicKey(elliptic.P384(), raw)
+		return err == nil
+	case AlgorithmMLDSA44:
+		return len(raw) == MLDSA44PublicKeyBytes
+	default:
+		return a.Known() && len(raw) > 0
 	}
 }
 

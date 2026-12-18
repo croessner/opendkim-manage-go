@@ -29,6 +29,8 @@ const (
 	AlgorithmRSASHA256 Algorithm = "rsa-sha256"
 	// AlgorithmEd25519SHA256 identifies Ed25519 with SHA-256.
 	AlgorithmEd25519SHA256 Algorithm = "ed25519-sha256"
+	// AlgorithmNISTP384SHA384 identifies the draft-11 P-384 algorithm.
+	AlgorithmNISTP384SHA384 Algorithm = "nistp384-sha384"
 	// AlgorithmMLDSA44 identifies pure FIPS 204 ML-DSA-44. Private keys are
 	// stored in the seed-only PKCS#8 form (OID 2.16.840.1.101.3.4.3.17) and
 	// DNS records carry the raw 1312-byte FIPS 204 public-key encoding. The
@@ -50,21 +52,16 @@ const (
 var ErrRetiredAlgorithm = errors.New("DKIM2 binding carries a retired algorithm")
 
 // algorithmOrder is the canonical order of every recognized algorithm:
-// rsa-sha256, ed25519-sha256, mldsa44, then the retired
+// rsa-sha256, ed25519-sha256, mldsa44, nistp384-sha384, then the retired
 // mldsa44-ed25519-sha512. It is the single owner of algorithm ordering; the
 // retired algorithm sorts last so the relative order of every stored
 // credential set is unchanged.
 var algorithmOrder = [...]Algorithm{
-	AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44, AlgorithmMLDSA44Ed25519SHA512,
+	AlgorithmRSASHA256, AlgorithmEd25519SHA256, AlgorithmMLDSA44, AlgorithmNISTP384SHA384, AlgorithmMLDSA44Ed25519SHA512,
 }
 
-// MaxCredentialsPerProfile is the largest credential set of one stored
-// profile, matching the DKIM2 datasource bound of at most one credential per
-// algorithm and three per profile. A profile holds either RSA, Ed25519, and
-// ML-DSA-44, or a stored RSA, Ed25519, and retired composite set; a replaced
-// profile never keeps the retired composite, so no valid profile combines it
-// with ML-DSA-44.
-const MaxCredentialsPerProfile = 3
+// MaxCredentialsPerProfile permits one credential per current algorithm.
+const MaxCredentialsPerProfile = 4
 
 // CompareAlgorithms orders two algorithms by the canonical algorithm order;
 // unknown values sort after every known algorithm.
@@ -309,7 +306,7 @@ func dnsEdge(value byte) bool {
 		value >= '0' && value <= '9'
 }
 
-// DNSKeyType returns the DNS-01 key-record k= token of the algorithm. The
+// DNSKeyType returns the DNS-04 key-record k= token of the algorithm. The
 // retired composite token stays mapped so records of already stored
 // credentials keep exact expectations until they are retired.
 func (a Algorithm) DNSKeyType() (string, bool) {
@@ -318,6 +315,8 @@ func (a Algorithm) DNSKeyType() (string, bool) {
 		return "rsa", true
 	case AlgorithmEd25519SHA256:
 		return "ed25519", true
+	case AlgorithmNISTP384SHA384:
+		return "nistp384", true
 	case AlgorithmMLDSA44:
 		return string(AlgorithmMLDSA44), true
 	case AlgorithmMLDSA44Ed25519SHA512:
@@ -327,7 +326,7 @@ func (a Algorithm) DNSKeyType() (string, bool) {
 	}
 }
 
-// AlgorithmForDNSKeyType maps one exact DNS-01 key-record k= token to its
+// AlgorithmForDNSKeyType maps one exact DNS-04 key-record k= token to its
 // signing algorithm; an absent k= means rsa.
 func AlgorithmForDNSKeyType(keyType string, present bool) (Algorithm, bool) {
 	if !present {
@@ -349,6 +348,8 @@ func (a Algorithm) DNSHashAllowed(hash string, present bool) bool {
 	switch a {
 	case AlgorithmRSASHA256, AlgorithmEd25519SHA256:
 		return !present || hash == "sha256"
+	case AlgorithmNISTP384SHA384:
+		return !present || hash == "sha384"
 	case AlgorithmMLDSA44, AlgorithmMLDSA44Ed25519SHA512:
 		return !present
 	default:
@@ -356,21 +357,11 @@ func (a Algorithm) DNSHashAllowed(hash string, present bool) bool {
 	}
 }
 
-// DNSKeyRecord renders the canonical DNS-01 key-record content for one
-// algorithm and its DNS p= bytes. RSA and Ed25519 keep their established
-// h=sha256 form; ML-DSA-44 and composite records omit h=, so an ML-DSA-44
-// record is exactly "v=DKIM1; k=mldsa44; p=<base64>". A retired composite record is
-// rendered only as the exact expectation of an already stored credential for
-// reconciliation, observation, proof, and value-aware retirement; no new
-// composite credential exists to publish because none is ever generated.
+// DNSKeyRecord omits deprecated DNS-04 tags on all native publications.
 func DNSKeyRecord(algorithm Algorithm, public []byte) (string, error) {
 	keyType, known := algorithm.DNSKeyType()
-	if !known || len(public) == 0 {
+	if !known || !algorithm.ValidDNSPayload(public) {
 		return "", ErrInvalid
 	}
-	hash := "; h=sha256"
-	if !algorithm.DNSHashAllowed("sha256", true) {
-		hash = ""
-	}
-	return "v=DKIM1; k=" + keyType + hash + "; p=" + base64.StdEncoding.EncodeToString(public), nil
+	return "v=DKIM1; k=" + keyType + "; p=" + base64.StdEncoding.EncodeToString(public), nil
 }

@@ -86,7 +86,7 @@ func (i CreateCandidateIntent) validate() error {
 	}
 	for index, algorithm := range i.Algorithms {
 		if !algorithm.Generatable() || slices.Contains(i.Algorithms[:index], algorithm) ||
-			algorithm == AlgorithmRSASHA256 && (i.RSABits < MinRSABits || i.RSABits > MaxRSABits || i.RSABits%8 != 0) {
+			algorithm == AlgorithmRSASHA256 && (i.RSABits < MinSigningRSABits || i.RSABits > MaxRSABits || i.RSABits%8 != 0) {
 			return ErrInvalid
 		}
 	}

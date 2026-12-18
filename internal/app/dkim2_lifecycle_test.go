@@ -65,7 +65,7 @@ func TestDKIM2AutoResumesExactPendingCandidateBeforeEligibilityOrRandomness(t *t
 	current, candidate := rotationSuccessorPair(t, []dkim2model.Algorithm{
 		dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256,
 	})
-	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	repository.pending, repository.observed = candidate, current.Number()
 	operation, operationErr := dkim2model.GenerateOperationID(bytes.NewReader(bytes.Repeat([]byte{1}, 16)))
@@ -94,7 +94,7 @@ func TestDKIM2AutoResumesExactPendingCandidateBeforeEligibilityOrRandomness(t *t
 func TestDKIM2AutomaticPendingDryRunPerformsNoDNSOrLDAPMutation(t *testing.T) {
 	current, candidate := rotationSuccessorPair(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
-		Auto: true, UpdateDNS: true, DryRun: true, Yes: true, Size: 2048,
+		Auto: true, UpdateDNS: true, DryRun: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.pending, repository.observed = candidate, current.Number()
@@ -128,7 +128,7 @@ func TestDKIM2AutoReconcilesAllCurrentDNSWithoutCreatingGeneration(t *testing.T)
 		}},
 	})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -166,7 +166,7 @@ func TestDKIM2AutoResolvesEveryCurrentUpdateZoneBeforePublication(t *testing.T) 
 		{domain: "other.example.test", suffix: "second", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256}},
 	})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -191,7 +191,7 @@ func TestDKIM2AutoReportsIdleWhenEveryCurrentDNSRecordIsExact(t *testing.T) {
 		dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256,
 	})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -219,7 +219,7 @@ func TestDKIM2AutoReportsIdleWhenEveryCurrentDNSRecordIsExact(t *testing.T) {
 func TestDKIM2AutoReconciledReportingFailureDoesNotTriggerBlindRetry(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -253,7 +253,7 @@ func TestDKIM2AutoCurrentDNSFailureStopsBeforeLDAPMutation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256})
 			manager, repository, events := newRotationHarness(t, current,
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 			defer repository.close()
 			manager.cfg.DKIM2.RotationEnabled = true
 			now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
@@ -286,7 +286,7 @@ func TestDKIM2AutoCurrentDNSInventoryIsBoundedBeforePublication(t *testing.T) {
 		{domain: "other.example", suffix: "two", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}},
 	})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	manager.cfg.DKIM2.MaxCampaignBindings = 1
@@ -308,7 +308,7 @@ func TestDKIM2AutoCurrentDNSInventoryIsBoundedBeforePublication(t *testing.T) {
 
 func TestDKIM2AutoPreservesRetainedHistoryFailureClass(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
-	manager, repository, _ := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+	manager, repository, _ := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	repository.fail["load-history"] = dkim2store.ErrMalformed
@@ -324,7 +324,7 @@ func TestDKIM2AutoRotatesAllDueBindingsInOneGenerationAndNeverRetires(t *testing
 		{domain: "other.example", suffix: "other", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}},
 		{domain: "example.test", suffix: "target", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}},
 	})
-	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	manager.now = func() time.Time { return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC) }
@@ -357,7 +357,7 @@ func TestDKIM2AutoRotatesTheDeterministicallySelectedFullBinding(t *testing.T) {
 	if !found {
 		t.Fatal("configured same-domain binding missing")
 	}
-	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+	manager, repository, events := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	manager.now = func() time.Time { return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC) }
@@ -393,7 +393,7 @@ func TestDKIM2AutoFailsClosedOnDisabledOrIncompleteHistoryBeforeMutation(t *test
 		t.Run(test.name, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t,
 				rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 			defer repository.close()
 			manager.cfg.DKIM2.RotationEnabled = test.enabled
 			repository.historyIncomplete = test.incomplete
@@ -489,12 +489,12 @@ func TestDKIM2ObservationRejectsSameDomainCandidateForDifferentBinding(t *testin
 		{domain: "example.test", suffix: "foreign", tenant: "other-tenant", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}},
 	})
 	manager, repository, _ := newRotationHarness(t, current,
-		&cli.Options{Observe: true, Domains: []string{"example.test"}, Size: 2048})
+		&cli.Options{Observe: true, Domains: []string{"example.test"}, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "other-tenant", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ func TestDKIM2ForwardRollbackRebasesAndActivatesStrictlyForward(t *testing.T) {
 	source, current := rotationCommittedPair(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(),
-		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -622,7 +622,7 @@ func TestDKIM2ForwardRollbackDryRunPerformsNoStageOrDNSConstruction(t *testing.T
 	source, current := rotationCommittedPair(t, []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256})
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(),
-		Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 2048,
+		Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -656,7 +656,7 @@ func TestDKIM2NormalResumeRejectsStoredForwardRollbackIntent(t *testing.T) {
 	}
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
 		Rotate: true, ResumeGenerationSet: true, ResumeGeneration: candidate.Number(),
-		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -685,7 +685,7 @@ func TestDKIM2AutoRejectsStoredForwardRollbackIntentBeforeDNSOrCommit(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, repository, _ := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+	manager, repository, _ := newRotationHarness(t, current, &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true
 	repository.retained[source.Number()] = source
@@ -709,7 +709,7 @@ func TestDKIM2RollbackResumeRejectsStoredFreshRotationIntent(t *testing.T) {
 	history := publicHistoryForGeneration(current)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{
 		Current: current, NextGeneration: current.Number() + 1, TenantID: "tenant-test", Domain: "example.test",
-		Use: dkim2model.ProfileUseOriginator, RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history,
+		Use: dkim2model.ProfileUseOriginator, RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -717,7 +717,7 @@ func TestDKIM2RollbackResumeRejectsStoredFreshRotationIntent(t *testing.T) {
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(),
 		ResumeGenerationSet: true, ResumeGeneration: candidate.Number(),
-		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -750,7 +750,7 @@ func TestDKIM2ForwardRollbackResumeReconcilesPartialDNSAndLostActivation(t *test
 	}
 	manager, repository, events := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(), ResumeGenerationSet: true,
-		ResumeGeneration: candidate.Number(), Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		ResumeGeneration: candidate.Number(), Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -771,7 +771,7 @@ func TestDKIM2ForwardRollbackReconcilesLostStageResponse(t *testing.T) {
 	source, current := rotationCommittedPair(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(),
-		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -807,7 +807,7 @@ func TestDKIM2ForwardRollbackAlreadyCurrentResumeIsIdempotent(t *testing.T) {
 	}
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
 		RollbackFromGenerationSet: true, RollbackFromGeneration: source.Number(), ResumeGenerationSet: true,
-		ResumeGeneration: committed.Number(), Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048,
+		ResumeGeneration: committed.Number(), Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	repository.retained[source.Number()] = source
@@ -850,7 +850,7 @@ func TestDKIM2RetirementFailsClosedWhenSuccessorExists(t *testing.T) {
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{
 		Current: repository.current, NextGeneration: repository.current.Number() + 1,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history,
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -926,7 +926,7 @@ func TestDKIM2RetirementDryRunNeverCallsExactDelete(t *testing.T) {
 
 func TestDKIM2LifecycleDeadlineIncludesInteractiveAuthorization(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Interactive: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Interactive: true, Size: 3072})
 	defer repository.close()
 	var cancel context.CancelFunc
 	manager.newLifecycleContext = func(time.Duration) (context.Context, context.CancelFunc) {
@@ -998,7 +998,7 @@ func rotationSuccessorPair(t *testing.T, algorithms []dkim2model.Algorithm) (*dk
 	history := publicHistoryForGeneration(current)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{
 		Current: current, NextGeneration: current.Number() + 1, TenantID: "tenant-test", Domain: "example.test",
-		Use: dkim2model.ProfileUseOriginator, RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history,
+		Use: dkim2model.ProfileUseOriginator, RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history,
 	})
 	if err != nil {
 		_ = current.Close()

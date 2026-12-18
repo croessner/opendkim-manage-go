@@ -75,7 +75,7 @@ func TestDKIM2CreateAndActiveRejectIncompleteOrOrphanHistoryBeforeProtectedWork(
 			current := testGeneration(t, dkim2model.RecordStatusDisabled, dkim2model.RolloutOff)
 			repository := &fakeGenerationRepository{current: current, historyIncomplete: true}
 			defer repository.close()
-			opts := &cli.Options{Size: 2048, DryRun: true}
+			opts := &cli.Options{Size: 3072, DryRun: true}
 			if command == "create" {
 				opts.Create, opts.Domains, opts.KeyType = true, []string{"new.example.test"}, "ed25519"
 			} else {
@@ -106,7 +106,7 @@ func TestDKIM2CreateRejectsHigherOrphanRootBeforeRandomness(t *testing.T) {
 	}, true, selectors, handles)
 	repository.history = &history
 	manager := testDKIM2Manager(repository, &cli.Options{
-		Create: true, Domains: []string{"new.example.test"}, KeyType: "ed25519", Size: 2048, DryRun: true,
+		Create: true, Domains: []string{"new.example.test"}, KeyType: "ed25519", Size: 3072, DryRun: true,
 	})
 	random := &countingAppReader{}
 	manager.random = random
@@ -183,7 +183,7 @@ func TestDKIM2OversizedCompositeOwnerFailsBeforeRepositoryAccess(t *testing.T) {
 	repository := &fakeGenerationRepository{}
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{domain}, Selectors: []string{strings.Repeat("s", 63)},
-		KeyType: "ed25519", Size: 2048, DryRun: true,
+		KeyType: "ed25519", Size: 3072, DryRun: true,
 	})
 	if _, err := manager.Run(); err == nil {
 		t.Fatal("Run() accepted an oversized composite DNS owner")
@@ -261,7 +261,7 @@ func TestDKIM2CreateDryRunBuildsCompleteCandidateWithoutWrite(t *testing.T) {
 	repository := &fakeGenerationRepository{}
 	opts := &cli.Options{
 		Create: true, Domains: []string{"example.test"}, Selectors: []string{"selector-a"},
-		KeyType: "ed25519", Size: 2048, DryRun: true,
+		KeyType: "ed25519", Size: 3072, DryRun: true,
 	}
 	manager := testDKIM2Manager(repository, opts)
 	var output bytes.Buffer
@@ -283,7 +283,7 @@ func TestDKIM2CreatePublishesInactiveCompleteGeneration(t *testing.T) {
 	opts := &cli.Options{
 		Create: true, Domains: []string{"example.test"},
 		Selectors: []string{"selector-rsa", "selector-ed"}, KeyType: "both",
-		Size: 2048, Yes: true,
+		Size: 3072, Yes: true,
 	}
 	manager := testDKIM2Manager(repository, opts)
 	manager.out = &bytes.Buffer{}
@@ -314,7 +314,7 @@ func TestDKIM2CreatePreservesUnrelatedCurrentProfiles(t *testing.T) {
 	defer repository.close()
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{"second.example.test"},
-		Selectors: []string{"second-selector"}, KeyType: "ed25519", Size: 2048, Yes: true,
+		Selectors: []string{"second-selector"}, KeyType: "ed25519", Size: 3072, Yes: true,
 	})
 	if _, err := manager.Run(); err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -334,7 +334,7 @@ func TestDKIM2CreateAddsDeliveryStatusBesideOriginatorForSameDomain(t *testing.T
 	defer repository.close()
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{"example.test"},
-		Selectors: []string{"dsn-selector"}, KeyType: "ed25519", Size: 2048, Yes: true,
+		Selectors: []string{"dsn-selector"}, KeyType: "ed25519", Size: 3072, Yes: true,
 	})
 	manager.cfg.DKIM2.ProfileUse = "delivery_status"
 	if _, err := manager.Run(); err != nil {
@@ -363,7 +363,7 @@ func TestDKIM2CreatePublishesLDAPBeforeOptionalDNS(t *testing.T) {
 	repository.publishHook = func() { events = append(events, "ldap") }
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{"example.test"}, Selectors: []string{"selector-a"},
-		KeyType: "ed25519", Size: 2048, Yes: true, UpdateDNS: true,
+		KeyType: "ed25519", Size: 3072, Yes: true, UpdateDNS: true,
 	})
 	manager.dns = fakeDKIM2DNSUpdater{add: func(zone, selectorName, content, subdomain string) error {
 		events = append(events, "dns")
@@ -385,7 +385,7 @@ func TestDKIM2CreatePublicationConflictDoesNotReportSuccess(t *testing.T) {
 	repository := &fakeGenerationRepository{publishErr: errors.New("generation conflict")}
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{"example.test"}, Selectors: []string{"selector-a"},
-		KeyType: "ed25519", Size: 2048, Yes: true,
+		KeyType: "ed25519", Size: 3072, Yes: true,
 	})
 	var output bytes.Buffer
 	manager.out = &output
@@ -403,7 +403,7 @@ func TestDKIM2ActivationVerifiesEveryProfileCredential(t *testing.T) {
 	defer repository.close()
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Active: true, Domains: []string{"example.test"}, Selectors: []string{"selector-rsa"},
-		Size: 2048, Yes: true,
+		Size: 3072, Yes: true,
 	})
 	manager.out = &bytes.Buffer{}
 	lookups := 0
@@ -440,7 +440,7 @@ func TestDKIM2ActivationRejectsAmbiguousDNSWithoutWrite(t *testing.T) {
 	defer repository.close()
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Active: true, Domains: []string{"example.test"}, Selectors: []string{"selector-rsa"},
-		Size: 2048, Yes: true,
+		Size: 3072, Yes: true,
 	})
 	manager.lookupTXT = func(string) ([]string, error) { return []string{"one", "two"}, nil }
 	if _, err := manager.Run(); err == nil || !strings.Contains(err.Error(), "ambiguous") {
@@ -460,7 +460,7 @@ func TestDKIM2ActivationRejectsWrongAlgorithmAndRevocationWithoutWrite(t *testin
 		repository := &fakeGenerationRepository{current: current}
 		manager := testDKIM2Manager(repository, &cli.Options{
 			Active: true, Domains: []string{"example.test"}, Selectors: []string{"selector-rsa"},
-			Size: 2048, Yes: true,
+			Size: 3072, Yes: true,
 		})
 		manager.lookupTXT = func(string) ([]string, error) { return []string{record}, nil }
 		if _, err := manager.Run(); err == nil {
@@ -626,12 +626,14 @@ func testDKIM2Manager(repository *fakeGenerationRepository, opts *cli.Options) *
 		Global: config.GlobalConfig{Mode: types.ModeDKIM2, KeyType: "both"},
 		DKIM2: config.DKIM2Config{
 			TenantID: "tenant-test", ProfileUse: "originator", Rollout: "enforce",
-			Compatibility: "strict",
+			Compatibility: "strict", PrepublicationSeconds: 5,
 		},
 		KeyType: types.DKIMKeyTypeBoth,
 	}
 	return &DKIM2Manager{
-		cfg: cfg, opts: opts, repository: repository, random: rand.Reader,
+		waitPrepublication: func(context.Context, time.Duration) error { return nil },
+		newRotationProof:   func(*config.Config) (dkim2RotationProof, error) { return &fakeRotationProof{events: &[]string{}}, nil },
+		cfg:                cfg, opts: opts, repository: repository, random: rand.Reader,
 		in: strings.NewReader("yes\n"), out: &bytes.Buffer{},
 	}
 }
@@ -652,7 +654,7 @@ func testGeneration(t *testing.T, status dkim2model.RecordStatus, rollout dkim2m
 	for index, algorithm := range []dkim2model.Algorithm{
 		dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256,
 	} {
-		pair, pairErr := dkim2model.GenerateKeyPair(algorithm, 2048, nil)
+		pair, pairErr := dkim2model.GenerateKeyPair(algorithm, 3072, nil)
 		if pairErr != nil {
 			t.Fatal(pairErr)
 		}

@@ -18,7 +18,7 @@ global:
   # dark|light
   terminal_background: dark
 
-  # both|rsa|ed25519; dkim2 mode also all (rsa, ed25519, and mldsa44)
+  # both|rsa|ed25519; dkim2 also accepts all, four, nistp384 and nistp384+mldsa44
   keytype: both
 
   # Maximum number of revoked keys retained
@@ -107,6 +107,9 @@ dkim2:
 
   # One deadline bounds the complete native lifecycle run.
   run_timeout_seconds: 86400
+
+  # Cover negative DNS caching and propagation before final proof.
+  prepublication_seconds: 300
 
   # Fresh authoritative and recursive proof polling bounds.
   proof_poll_interval_seconds: 5

@@ -3,6 +3,7 @@ package dkim2store
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -314,4 +315,57 @@ func closeTestMaterials(materials []*dkim2model.KeyMaterial) {
 	for _, material := range materials {
 		_ = material.Close()
 	}
+}
+
+// TestFourCredentialLDAPRoundTrip checks binary custody across a repository restart.
+func TestFourCredentialLDAPRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	executor := newFakeExecutor(testBaseDN)
+	repository := mustRepository(t, executor)
+	initial := fixedStoreGeneration(t, 1, dkim2model.DatasetStateStaging)
+	defer func() { _ = initial.Close() }()
+	if err := repository.Publish(ctx, 0, initial); err != nil {
+		t.Fatal(err)
+	}
+	current, err := repository.LoadCurrent(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = current.Close() }()
+	candidate := fourCredentialSuccessor(t, repository, current)
+	defer func() { _ = candidate.Close() }()
+	staged, err := repository.Stage(ctx, candidate, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = staged.Close()
+	pending, err := mustRepository(t, executor).LoadPending(ctx, 2, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pending.Close() }()
+	stored, err := pending.Generation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stored.Close() }()
+	assertCompleteBinaryRoundTrip(t, candidate, stored)
+}
+
+// fourCredentialSuccessor builds the same native rotation for fake and real LDAP.
+func fourCredentialSuccessor(t *testing.T, repository *LDAPRepository, current *dkim2model.Generation) *dkim2model.Generation {
+	t.Helper()
+	history, err := repository.LoadRetainedHistory(context.Background(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{
+		Current: current, NextGeneration: 2, TenantID: "tenant", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
+		Algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256, dkim2model.AlgorithmMLDSA44, dkim2model.AlgorithmNISTP384SHA384},
+		RSABits:    dkim2model.DefaultRSABits, AllocationAttempts: 32, Random: rand.Reader, History: history,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return candidate
 }

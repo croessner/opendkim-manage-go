@@ -2,8 +2,11 @@ package dnsupdate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/croessner/opendkim-manage-go/internal/dkim2model"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -102,6 +105,34 @@ func TestRotationDNSProtocolHarness(t *testing.T) {
 		t.Fatalf("authoritative and recursive proof: %v", err)
 	}
 
+	data, err := os.ReadFile("testdata/dkim2-dns-04.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		Algorithm dkim2model.Algorithm
+		Owner     string
+		SPKI, Raw []byte
+	}
+	if json.Unmarshal(data, &fixtures) != nil || len(fixtures) != 2 {
+		t.Fatal("invalid DNS fixture")
+	}
+	for _, fixture := range fixtures {
+		if !dkim2model.DNSPublicKeyMatchesSPKI(fixture.Algorithm, fixture.SPKI, fixture.Raw) {
+			t.Fatal("SPKI and DNS mismatch")
+		}
+		content, err := dkim2model.DNSKeyRecord(fixture.Algorithm, fixture.Raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := ExpectedTXT{Owner: fixture.Owner, Content: content}
+		if status, err := resumed.PublishIfAbsent(context.Background(), "example.test.", rr); err != nil || status != PublishCreated || !zone.hasExactTXT(rr) {
+			t.Fatal("fixture publication failed", err)
+		}
+		if err := proof.ProveAll(context.Background(), []ExpectedTXT{rr}); err != nil {
+			t.Fatal("fixture proof failed", err)
+		}
+	}
 	conflict := ExpectedTXT{Owner: rsa.Owner, Content: "v=DKIM1; k=rsa; h=sha256; p=BAUGBw=="}
 	before := zone.updateCount()
 	if _, err := resumed.PublishIfAbsent(context.Background(), "example.test.", conflict); !errors.Is(err, ErrPublishConflict) {

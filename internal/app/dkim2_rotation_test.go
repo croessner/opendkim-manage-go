@@ -411,7 +411,7 @@ func (r *forbiddenRandom) Read([]byte) (int, error) {
 func TestDKIM2ManualRotationExactOrderAndClosedOutcome(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{
 		dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256,
-	}), &cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+	}), &cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	publisher := &fakeRotationPublisher{events: events}
 	proof := &fakeRotationProof{events: events}
@@ -445,7 +445,7 @@ func TestDKIM2ManualRotationCompletesForEachExactAlgorithmSet(t *testing.T) {
 	for name, algorithms := range sets {
 		t.Run(name, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t, rotationGeneration(t, algorithms),
-				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 			defer repository.close()
 			publisher := &fakeRotationPublisher{events: events}
 			manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) { return publisher, nil }
@@ -461,7 +461,7 @@ func TestDKIM2ManualRotationCompletesForEachExactAlgorithmSet(t *testing.T) {
 func TestDKIM2ManualRotationUpdateZoneFailureStopsBeforeDNSWrite(t *testing.T) {
 	manager, repository, events := newRotationHarness(t,
 		rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	publisher := &fakeRotationPublisher{events: events, resolveFailAt: 1, resolveFailErr: dnsupdate.ErrPublishUncertain}
 	proof := &fakeRotationProof{events: events}
@@ -478,7 +478,7 @@ func TestDKIM2ManualRotationUpdateZoneFailureStopsBeforeDNSWrite(t *testing.T) {
 
 func TestDKIM2PrepareOnlyStagesAndStopsBeforeDNSConstruction(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		t.Fatal("publisher constructed")
@@ -496,7 +496,7 @@ func TestDKIM2PrepareOnlyStagesAndStopsBeforeDNSConstruction(t *testing.T) {
 
 func TestDKIM2ManualRotationAuthorizesBeforeRepositoryOrRandomness(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Size: 3072})
 	defer repository.close()
 	random := &forbiddenRandom{}
 	manager.random = random
@@ -529,7 +529,7 @@ func TestDKIM2LifecycleCommandsFailClosedBeforeRepositoryAccessWhenAuthorization
 
 func TestDKIM2DryRunUsesNoWriterOrRepositoryMutation(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		t.Fatal("publisher constructed")
@@ -553,7 +553,7 @@ func TestDKIM2DryRunUsesNoWriterOrRepositoryMutation(t *testing.T) {
 func TestDKIM2DryRunFollowedByApplyReloadsFreshProjections(t *testing.T) {
 	manager, repository, events := newRotationHarness(t,
 		rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 3072})
 	defer repository.close()
 	if result, err := manager.Run(); err != nil || result.DKIM2Outcome != DKIM2OutcomeDryRun {
 		t.Fatalf("dry-run result=%#v err=%v", result, err)
@@ -584,12 +584,12 @@ func TestDKIM2DryRunFollowedByApplyReloadsFreshProjections(t *testing.T) {
 func TestDKIM2ResumeUsesStoredCandidateWithoutRandomnessAndReconcilesPartialDNS(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,12 +617,12 @@ func TestDKIM2ResumeUsesStoredCandidateWithoutRandomnessAndReconcilesPartialDNS(
 func TestDKIM2ResumeDryRunTruthfullyReportsStoredCandidate(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 2048})
+		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, DryRun: true, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,12 +647,12 @@ func TestDKIM2ResumeRejectsMismatchedExplicitKeyTypeBeforeDNSOrMutation(t *testi
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current,
 		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"},
-			UpdateDNS: true, Yes: true, Size: 2048, KeyType: "rsa"})
+			UpdateDNS: true, Yes: true, Size: 3072, KeyType: "rsa"})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,12 +677,12 @@ func TestDKIM2ResumeRejectsSameDomainDifferentBindingIdentity(t *testing.T) {
 		{domain: "example.test", suffix: "foreign", tenant: "other-tenant", algorithms: []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}},
 	})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "other-tenant", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,12 +696,12 @@ func TestDKIM2ResumeRejectsSameDomainDifferentBindingIdentity(t *testing.T) {
 func TestDKIM2AlreadyActivatedResumeValidatesRequestedBindingBeforeSuccess(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, _ := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"other.example"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, ResumeGenerationSet: true, ResumeGeneration: 2, Domains: []string{"other.example"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +721,7 @@ func TestDKIM2RotationReconcilesLostStageAndActivationResponses(t *testing.T) {
 	for _, lost := range []string{"stage", "activation"} {
 		t.Run(lost, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 			defer repository.close()
 			repository.stageLost = lost == "stage"
 			repository.activationLost = lost == "activation"
@@ -739,7 +739,7 @@ func TestDKIM2RotationReconcilesLostStageAndActivationResponses(t *testing.T) {
 
 func TestDKIM2LostRootCommitRequiresExplicitResumeBeforePointerSwitch(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	repository.commitOnlyLost = true
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
@@ -761,7 +761,7 @@ func TestDKIM2LostRootCommitRequiresExplicitResumeBeforePointerSwitch(t *testing
 
 func TestDKIM2SecondPublisherCannotPlanPastExistingCandidate(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		return &fakeRotationPublisher{events: events}, nil
@@ -783,12 +783,12 @@ func TestDKIM2SecondPublisherCannotPlanPastExistingCandidate(t *testing.T) {
 func TestDKIM2LostStageResponseNeverAdoptsConcurrentForeignCandidate(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	history, _ := repository.LoadRetainedHistory(context.Background(), 8)
 	foreign, err := dkim2model.PlanRotation(dkim2model.RotationPlan{Current: current, NextGeneration: 2,
 		TenantID: "tenant-test", Domain: "example.test", Use: dkim2model.ProfileUseOriginator,
-		RSABits: 2048, AllocationAttempts: 16, Random: rand.Reader, History: history})
+		RSABits: 3072, AllocationAttempts: 16, Random: rand.Reader, History: history})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +808,7 @@ func TestDKIM2RotationFailsClosedAtEveryExternalPhase(t *testing.T) {
 	for _, phase := range []string{"load-current", "load-history", "stage", "publisher", "proof", "publish", "first-proof", "reread", "second-proof", "commit", "readback"} {
 		t.Run(phase, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 			defer repository.close()
 			repository.fail = map[string]error{}
 			publisher := &fakeRotationPublisher{events: events}
@@ -853,7 +853,7 @@ func TestDKIM2RotationFailsClosedAtEveryExternalPhase(t *testing.T) {
 
 func TestDKIM2RotationReportingFailureDoesNotTurnCompletedMutationIntoRetry(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		return &fakeRotationPublisher{events: events}, nil
@@ -869,7 +869,7 @@ func TestDKIM2RotationReportingFailureDoesNotTurnCompletedMutationIntoRetry(t *t
 
 func TestDKIM2PrepareOnlyReportingFailureDoesNotTurnStagingIntoRetry(t *testing.T) {
 	manager, repository, _ := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, PrepareOnly: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.out = &failAfterMutationWriter{}
 	result, err := manager.Run()
@@ -888,7 +888,7 @@ func TestDKIM2ManualRotationPreservesUnrelatedDomainExactly(t *testing.T) {
 		t.Fatal("unrelated baseline credential missing")
 	}
 	manager, repository, events := newRotationHarness(t, current,
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		return &fakeRotationPublisher{events: events}, nil
@@ -910,7 +910,7 @@ func TestDKIM2ManualRotationPreservesUnrelatedDomainExactly(t *testing.T) {
 
 func TestDKIM2RotationOutputIsBoundedAndSecretSafe(t *testing.T) {
 	manager, repository, events := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		return &fakeRotationPublisher{events: events}, nil
@@ -933,7 +933,7 @@ func TestDKIM2RotationOutputIsBoundedAndSecretSafe(t *testing.T) {
 
 func TestDKIM2RotationErrorsDoNotPropagateProtectedBackendMarkers(t *testing.T) {
 	manager, repository, _ := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	marker := "handle-secret-marker TSIG-secret bind-password dn=protected"
 	repository.fail["load-current"] = errors.New(marker)
@@ -958,13 +958,15 @@ func newRotationHarness(t *testing.T, current *dkim2model.Generation, opts *cli.
 			MaxLDAPBytes: 8 << 20, MaxRetainedRootVisits: 32, IdentifierAllocationAttempts: 32,
 			PublicationReadbackAttempts: 8, PublicationReadbackIntervalMillis: 1, LDAPSearchTimeLimitSeconds: 30,
 			LDAPOperationTimeoutSeconds: 30, AuthorityPasswordMaxBytes: 1024,
-			RotateAfterDays: 365, MaxClockSkewSeconds: 300, RunTimeoutSeconds: 30, DNSQueryTimeoutSeconds: 1,
+			RotateAfterDays: 365, MaxClockSkewSeconds: 300, RunTimeoutSeconds: 30, PrepublicationSeconds: 5, DNSQueryTimeoutSeconds: 1,
 			ProofPollIntervalSeconds: 1, ProofMaxAttempts: 2, RetirementMinOverlapSeconds: 7 * 24 * 60 * 60,
 			Retention: config.DKIM2RetentionConfig{Enabled: true, MaxGenerations: 6, MinRollbackGenerations: 2,
 				MaxDeleteBatch: 2, JournalFile: journalDirectory + "/retention-plan.json", MaxJournalBytes: 4096}},
 		DNS: config.DNSConfig{PrimaryNameserver: "127.0.0.1:53", RecursiveNameserver: "127.0.0.2:53", TTL: 300,
 			TSIGKeyName: "synthetic-key", TSIGKeyFile: "/synthetic/key", Algorithm: "hmac_sha256"}, KeyType: types.DKIMKeyTypeBoth}
-	manager := &DKIM2Manager{cfg: cfg, opts: opts, repository: repository, rotationRepository: repository,
+	manager := &DKIM2Manager{waitPrepublication: func(context.Context, time.Duration) error { return nil },
+		newRotationProof: func(*config.Config) (dkim2RotationProof, error) { return &fakeRotationProof{events: events}, nil },
+		cfg:              cfg, opts: opts, repository: repository, rotationRepository: repository,
 		campaignRepository: repository,
 		random:             rand.Reader, in: strings.NewReader("yes\n"), out: io.Discard, now: func() time.Time { return time.Now().UTC() }}
 	return manager, repository, events
@@ -1033,4 +1035,91 @@ func rotationGenerationBindings(t *testing.T, bindings []rotationBindingSpec) *d
 		t.Fatal(err)
 	}
 	return generation
+}
+
+// ProveAllOnce records a single final proof using the same scripted outcome.
+func (f *fakeRotationProof) ProveAllOnce(ctx context.Context, records []dnsupdate.ExpectedTXT) error {
+	return f.ProveAll(ctx, records)
+}
+
+// missingFinalProof exposes a fresh absence that a polling proof would mask.
+type missingFinalProof struct {
+	initial, waits, final int
+}
+
+// ProveAll simulates successful propagation, including any accidental retry.
+func (p *missingFinalProof) ProveAll(context.Context, []dnsupdate.ExpectedTXT) error {
+	p.initial++
+	return nil
+}
+
+// ProveAllOnce reports loss of visibility after the wait.
+func (p *missingFinalProof) ProveAllOnce(context.Context, []dnsupdate.ExpectedTXT) error {
+	p.final++
+	return errors.New("synthetic NODATA")
+}
+
+// TestFinalAbsenceBlocksActivation protects every path that enables a binding.
+func TestFinalAbsenceBlocksActivation(t *testing.T) {
+	for _, path := range []string{"active", "rotation", "campaign", "rollback"} {
+		t.Run(path, func(t *testing.T) {
+			opts := &cli.Options{Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072}
+			algorithms := []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}
+			var m *DKIM2Manager
+			var switched func() bool
+			if path == "active" {
+				current := testGeneration(t, dkim2model.RecordStatusDisabled, dkim2model.RolloutOff)
+				repo := &fakeGenerationRepository{current: current}
+				defer repo.close()
+				opts.Active, opts.UpdateDNS, opts.Selectors = true, false, []string{"selector-rsa"}
+				m = testDKIM2Manager(repo, opts)
+				m.lookupTXT = func(owner string) ([]string, error) {
+					for _, c := range current.Credentials() {
+						if strings.HasPrefix(owner, c.Selector()+".") {
+							return []string{dnsRecord(c)}, nil
+						}
+					}
+					return nil, errors.New("unexpected owner")
+				}
+				switched = func() bool { return repo.publishes != 0 }
+			} else {
+				var current, source *dkim2model.Generation
+				if path == "rollback" {
+					source, current = rotationCommittedPair(t, algorithms)
+					opts.RollbackFromGenerationSet, opts.RollbackFromGeneration = true, source.Number()
+				} else {
+					current = rotationGeneration(t, algorithms)
+				}
+				manager, repo, events := newRotationHarness(t, current, opts)
+				defer repo.close()
+				m = manager
+				switch path {
+				case "rollback":
+					repo.retained[source.Number()] = source
+				case "campaign":
+					opts.Auto, opts.Domains, opts.KeyType = true, nil, "four"
+					m.cfg.DKIM2.RotationEnabled = true
+				case "rotation":
+					opts.Rotate = true
+				}
+				m.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
+					return &fakeRotationPublisher{events: events}, nil
+				}
+				switched = func() bool { return repo.commitCalls != 0 || repo.observed != current.Number() }
+			}
+			proof := &missingFinalProof{}
+			m.newRotationProof = func(*config.Config) (dkim2RotationProof, error) { return proof, nil }
+			m.waitPrepublication = func(context.Context, time.Duration) error {
+				if proof.initial != 1 || proof.final != 0 {
+					t.Fatal("incorrect proof order")
+				}
+				proof.waits++
+				return nil
+			}
+			_, err := m.Run()
+			if err == nil || switched() || proof.initial != 1 || proof.waits != 1 || proof.final != 1 {
+				t.Fatalf("final absence did not fence activation: initial=%d waits=%d final=%d switched=%t err=%v", proof.initial, proof.waits, proof.final, switched(), err)
+			}
+		})
+	}
 }

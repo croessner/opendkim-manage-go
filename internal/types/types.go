@@ -37,6 +37,9 @@ const (
 	DKIMKeyTypeRevoked
 	// DKIMKeyTypeAll selects RSA, Ed25519, and pure ML-DSA-44 in DKIM2 mode.
 	DKIMKeyTypeAll
+	DKIMKeyTypeNISTP384
+	DKIMKeyTypeP384MLDSA44
+	DKIMKeyTypeFour
 )
 
 func (t DKIMKeyType) String() string {
@@ -49,6 +52,12 @@ func (t DKIMKeyType) String() string {
 		return "both"
 	case DKIMKeyTypeRevoked:
 		return "revoked"
+	case DKIMKeyTypeNISTP384:
+		return "nistp384"
+	case DKIMKeyTypeP384MLDSA44:
+		return "nistp384+mldsa44"
+	case DKIMKeyTypeFour:
+		return "four"
 	case DKIMKeyTypeAll:
 		return "all"
 	default:
@@ -66,6 +75,12 @@ func ParseDKIMKeyType(s string) (DKIMKeyType, error) {
 		return DKIMKeyTypeBoth, nil
 	case "revoked":
 		return DKIMKeyTypeRevoked, nil
+	case "nistp384":
+		return DKIMKeyTypeNISTP384, nil
+	case "nistp384+mldsa44":
+		return DKIMKeyTypeP384MLDSA44, nil
+	case "four":
+		return DKIMKeyTypeFour, nil
 	case "all":
 		return DKIMKeyTypeAll, nil
 	case "composite":
@@ -80,7 +95,9 @@ func ParseDKIMKeyType(s string) (DKIMKeyType, error) {
 
 // RequiresDKIM2 reports whether the key type selects an algorithm that only
 // DKIM2 mode supports; legacy OpenDKIM cannot manage ML-DSA-44 keys.
-func (t DKIMKeyType) RequiresDKIM2() bool { return t == DKIMKeyTypeAll }
+func (t DKIMKeyType) RequiresDKIM2() bool {
+	return t == DKIMKeyTypeAll || t == DKIMKeyTypeNISTP384 || t == DKIMKeyTypeP384MLDSA44 || t == DKIMKeyTypeFour
+}
 
 type DKIMActiveState int
 

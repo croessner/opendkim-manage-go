@@ -46,7 +46,7 @@ var (
 func fixtureKeyPair(t *testing.T, algorithm dkim2model.Algorithm) (*dkim2model.KeyPair, error) {
 	t.Helper()
 	if !algorithm.Retired() {
-		return dkim2model.GenerateKeyPair(algorithm, 2048, nil)
+		return dkim2model.GenerateKeyPair(algorithm, 3072, nil)
 	}
 	seeds := make([]byte, 64)
 	if _, err := rand.Read(seeds); err != nil {
@@ -126,7 +126,7 @@ func promoteActivatedCandidate(repository *fakeRotationRepository) {
 // binding of a composite-carrying current generation with fresh RSA and
 // Ed25519 keys only, publishes no composite record, and a rerun is idle.
 func TestDKIM2RemovalCampaignReplacesCompositeEverywhere(t *testing.T) {
-	opts := &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both"}
+	opts := &cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "both"}
 	manager, repository, publisher, current := newRetiredCompositeHarness(t, opts)
 	defer repository.close()
 
@@ -172,7 +172,7 @@ func TestDKIM2RemovalCampaignReplacesCompositeEverywhere(t *testing.T) {
 // plans in memory without staging, DNS, TSIG, or retention.
 func TestDKIM2RemovalCampaignDryRunPerformsNoWrites(t *testing.T) {
 	manager, repository, _, _ := newRetiredCompositeHarness(t,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both", DryRun: true})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "both", DryRun: true})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		t.Fatal("dry-run opened DNS publisher")
@@ -197,7 +197,7 @@ func TestDKIM2RemovalCampaignNeverDropsRSAOrEd25519(t *testing.T) {
 	for _, keyType := range []string{"rsa", "ed25519"} {
 		t.Run(keyType, func(t *testing.T) {
 			manager, repository, publisher, _ := newRetiredCompositeHarness(t,
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: keyType})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: keyType})
 			defer repository.close()
 			random := &forbiddenRandom{}
 			manager.random = random
@@ -216,7 +216,7 @@ func TestDKIM2RemovalCampaignResumesStoredCandidate(t *testing.T) {
 	for _, keyType := range []string{"both", ""} {
 		t.Run("keytype="+keyType, func(t *testing.T) {
 			manager, repository, publisher, _ := newRetiredCompositeHarness(t,
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "both"})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "both"})
 			defer repository.close()
 			publisher.inner.failAt = 3
 			if _, err := manager.Run(); err == nil || repository.stageCalls != 1 || repository.commitCalls != 0 {
@@ -242,7 +242,7 @@ func TestDKIM2RemovalCampaignResumesStoredCandidate(t *testing.T) {
 // including the still-current composite records.
 func TestDKIM2DailyAutoKeepsWorkingOnCompositeCurrentGeneration(t *testing.T) {
 	manager, repository, publisher, _ := newRetiredCompositeHarness(t,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 
 	result, err := manager.Run()
@@ -265,7 +265,7 @@ func TestDKIM2DailyAutoKeepsWorkingOnCompositeCurrentGeneration(t *testing.T) {
 // operator guidance before randomness, staging, or DNS.
 func TestDKIM2DailyAutoRefusesDueCompositeBinding(t *testing.T) {
 	manager, repository, publisher, _ := newRetiredCompositeHarness(t,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.now = func() time.Time { return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC) }
 	random := &forbiddenRandom{}
@@ -286,7 +286,7 @@ func TestDKIM2ManualRotationReplacesCompositeOnlyWithKeyTypeBoth(t *testing.T) {
 	for _, keyType := range []string{"", "both"} {
 		t.Run("keytype="+keyType, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t, rotationGeneration(t, storedCompositeAlgorithms),
-				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048, KeyType: keyType})
+				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072, KeyType: keyType})
 			defer repository.close()
 			publisher := &recordingRotationPublisher{inner: &fakeRotationPublisher{events: events}}
 			manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) { return publisher, nil }
@@ -312,7 +312,7 @@ func rotationRetiredCommittedPair(t *testing.T) (*dkim2model.Generation, *dkim2m
 	current := rotationGeneration(t, storedCompositeAlgorithms)
 	candidate, err := dkim2model.PlanRotation(dkim2model.RotationPlan{
 		Current: current, NextGeneration: current.Number() + 1, TenantID: "tenant-test", Domain: "example.test",
-		Use: dkim2model.ProfileUseOriginator, Algorithms: bothAlgorithms, RSABits: 2048,
+		Use: dkim2model.ProfileUseOriginator, Algorithms: bothAlgorithms, RSABits: 3072,
 		AllocationAttempts: 16, Random: rand.Reader, History: publicHistoryForGeneration(current),
 	})
 	if err != nil {

@@ -759,3 +759,39 @@ func boolText(value bool) string {
 	}
 	return "false"
 }
+
+// TestFinalProofStopsOnFreshAbsence models a record that disappears after
+// first proof and would reappear on the next poll without a full new wait.
+func TestFinalProofStopsOnFreshAbsence(t *testing.T) {
+	for _, channel := range []string{"authoritative", "recursive"} {
+		t.Run(channel, func(t *testing.T) {
+			cfg := rotationDNSConfig()
+			cfg.DKIM2.ProofMaxAttempts = 3
+			client, err := NewProofClient(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := []ExpectedTXT{{Owner: "one._domainkey.example.test.", Content: testDKIMRecord}, {Owner: "two._domainkey.example.test.", Content: testDKIMRecord}}
+			waits, misses := 0, 0
+			client.wait = func(context.Context, time.Duration) error { waits++; return nil }
+			client.exchange = func(_ context.Context, _ *dns.Client, msg *dns.Msg, address string) (*dns.Msg, error) {
+				auth := address == cfg.DNS.PrimaryNameserver
+				owner := msg.Question[0].Name
+				response := answerFor(ExpectedTXT{Owner: owner, Content: testDKIMRecord}, auth, !auth)
+				if owner == records[1].Owner && auth == (channel == "authoritative") && misses == 0 {
+					misses++
+					response = emptyAnswer(owner, auth, !auth)
+				}
+				response.Id = msg.Id
+				return response, nil
+			}
+			if err := client.ProveAll(t.Context(), records); err != nil || waits != 1 {
+				t.Fatalf("initial propagation waits=%d err=%v", waits, err)
+			}
+			waits, misses = 0, 0
+			if err := client.ProveAllOnce(t.Context(), records); err == nil || waits != 0 || misses != 1 {
+				t.Fatalf("final waits=%d misses=%d err=%v", waits, misses, err)
+			}
+		})
+	}
+}

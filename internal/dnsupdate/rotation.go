@@ -123,8 +123,23 @@ func NewProofClient(cfg *config.Config) (*ProofClient, error) {
 
 // ProveAll proves each credential through the authoritative channel before its recursive channel.
 func (c *ProofClient) ProveAll(ctx context.Context, records []ExpectedTXT) error {
+	return c.prove(ctx, records, true)
+}
+
+// ProveAllOnce fails on the first missing record after prepublication.
+// A later positive answer cannot prove the original waiting interval.
+func (c *ProofClient) ProveAllOnce(ctx context.Context, records []ExpectedTXT) error {
+	return c.prove(ctx, records, false)
+}
+
+// prove keeps the full batch deadline independent of per-channel retry policy.
+func (c *ProofClient) prove(ctx context.Context, records []ExpectedTXT, allowPolling bool) error {
 	if c == nil || len(records) == 0 {
 		return errors.New("DKIM2 DNS proof requires at least one credential")
+	}
+	attempts := c.maxAttempts
+	if !allowPolling {
+		attempts = 1
 	}
 	bound := c.pollInterval * time.Duration(c.maxAttempts)
 	if c.runTimeout > 0 && c.runTimeout < bound {
@@ -136,18 +151,19 @@ func (c *ProofClient) ProveAll(ctx context.Context, records []ExpectedTXT) error
 		if err := validateExpectedTXT(record); err != nil {
 			return err
 		}
-		if err := c.poll(runCtx, record, ProofAuthoritative); err != nil {
+		if err := c.poll(runCtx, record, ProofAuthoritative, attempts); err != nil {
 			return err
 		}
-		if err := c.poll(runCtx, record, ProofRecursive); err != nil {
+		if err := c.poll(runCtx, record, ProofRecursive, attempts); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *ProofClient) poll(ctx context.Context, expected ExpectedTXT, channel ProofChannel) error {
-	for attempt := 0; attempt < c.maxAttempts; attempt++ {
+// poll retries pending answers only within this proof phase's attempt budget.
+func (c *ProofClient) poll(ctx context.Context, expected ExpectedTXT, channel ProofChannel, attempts int) error {
+	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -158,7 +174,7 @@ func (c *ProofClient) poll(ctx context.Context, expected ExpectedTXT, channel Pr
 		if state == ProofExact {
 			return nil
 		}
-		if attempt+1 < c.maxAttempts {
+		if attempt+1 < attempts {
 			if err := c.wait(ctx, c.pollInterval); err != nil {
 				return err
 			}
@@ -642,7 +658,7 @@ func parseDKIMContent(content string) (dkim2model.Algorithm, []byte, error) {
 		return "", nil, errors.New("invalid DKIM key record")
 	}
 	public, err := base64.StdEncoding.Strict().DecodeString(values["p"])
-	if err != nil || len(public) == 0 {
+	if err != nil || !algorithm.ValidDNSPayload(public) {
 		clear(public)
 		return "", nil, errors.New("invalid DKIM public key")
 	}

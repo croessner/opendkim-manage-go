@@ -14,7 +14,7 @@ func TestDKIM2AdministrativeCreateUsesNativeCampaign(t *testing.T) {
 	for _, dry := range []bool{true, false} {
 		t.Run(map[bool]string{true: "dry-run", false: "publish"}[dry], func(t *testing.T) {
 			manager, repository, _ := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 2048, Yes: true, DryRun: dry})
+				&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 3072, Yes: true, DryRun: dry})
 			defer repository.close()
 			manager.cfg.DKIM2.RotationEnabled = true
 			manager.cfg.DKIM2.ProfileUse = "ordinary_transit"
@@ -47,7 +47,7 @@ func TestDKIM2AdministrativeCampaignUncertainReplies(t *testing.T) {
 	for _, name := range []string{"lost-stage", "lost-activation", "commit-only", "stage-refused"} {
 		t.Run(name, func(t *testing.T) {
 			manager, repository, _ := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-				&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 2048, Yes: true})
+				&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 3072, Yes: true})
 			defer repository.close()
 			manager.cfg.DKIM2.RotationEnabled, manager.cfg.DKIM2.ProfileUse = true, "ordinary_transit"
 			repository.stageLost = name == "lost-stage"
@@ -74,7 +74,7 @@ func TestDKIM2AdministrativeCampaignUncertainReplies(t *testing.T) {
 // TestDKIM2AdministrativeActivationPreservesDNSBarrier verifies native activation and a strict no-write dry-run.
 func TestDKIM2AdministrativeActivationPreservesDNSBarrier(t *testing.T) {
 	manager, repository, _ := newRotationHarness(t, rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}),
-		&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 2048, Yes: true})
+		&cli.Options{Create: true, Domains: []string{"example.test"}, KeyType: "ed25519", Size: 3072, Yes: true})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled, manager.cfg.DKIM2.ProfileUse = true, "ordinary_transit"
 	if err := manager.create(context.Background()); err != nil {

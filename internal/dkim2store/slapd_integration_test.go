@@ -43,7 +43,7 @@ func TestLDAPV2RepositoryAgainstSlapd(t *testing.T) {
 	}
 	assertCompleteBinaryRoundTrip(t, current, loaded)
 
-	candidate := successorGeneration(t, loaded, 2)
+	candidate := fourCredentialSuccessor(t, repository, loaded)
 	_ = loaded.Close()
 	defer func() { _ = candidate.Close() }()
 	prepared, err := repository.Stage(context.Background(), candidate, 8)

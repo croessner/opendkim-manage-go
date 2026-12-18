@@ -56,6 +56,7 @@ type dkim2RotationPublisher interface {
 }
 
 type dkim2RotationProof interface {
+	ProveAllOnce(context.Context, []dnsupdate.ExpectedTXT) error
 	ProveAll(context.Context, []dnsupdate.ExpectedTXT) error
 }
 
@@ -77,6 +78,7 @@ type DKIM2Manager struct {
 	campaignRepository   dkim2store.CampaignRepository
 	ldap                 []*ldapstore.Client
 	dns                  dkim2DNSUpdater
+	waitPrepublication   func(context.Context, time.Duration) error
 	lookupTXT            func(string) ([]string, error)
 	random               io.Reader
 	in                   io.Reader
@@ -102,6 +104,11 @@ func NewDKIM2Manager(cfg *config.Config, opts *cli.Options) (*DKIM2Manager, erro
 	if err := cfg.ValidateForMode(types.ModeDKIM2); err != nil {
 		return nil, err
 	}
+	if !opts.SizeSet && opts.Size == 2048 {
+		local := *opts
+		local.Size = dkim2model.DefaultRSABits
+		opts = &local
+	}
 	ldapClient, err := ldapstore.NewClient(cfg)
 	if err != nil {
 		return nil, err
@@ -114,7 +121,7 @@ func NewDKIM2Manager(cfg *config.Config, opts *cli.Options) (*DKIM2Manager, erro
 	manager := &DKIM2Manager{
 		cfg: cfg, opts: opts, repository: repository, rotationRepository: repository,
 		campaignRepository: repository, ldap: []*ldapstore.Client{ldapClient},
-		lookupTXT: net.LookupTXT, random: rand.Reader, in: os.Stdin, out: os.Stdout,
+		waitPrepublication: waitPublicationInterval, lookupTXT: net.LookupTXT, random: rand.Reader, in: os.Stdin, out: os.Stdout,
 		newRotationPublisher: func(cfg *config.Config) (dkim2RotationPublisher, error) {
 			return dnsupdate.NewRotationPublisher(cfg)
 		},
@@ -335,9 +342,9 @@ func (m *DKIM2Manager) validateCommand() error {
 		}
 		for _, algorithm := range algorithms {
 			if algorithm == dkim2model.AlgorithmRSASHA256 &&
-				(o.Size < dkim2model.MinRSABits || o.Size > dkim2model.MaxRSABits || o.Size%8 != 0) {
+				(o.Size < dkim2model.MinSigningRSABits || o.Size > dkim2model.MaxRSABits || o.Size%8 != 0) {
 				return fmt.Errorf("DKIM2 RSA size must be a multiple of 8 between %d and %d",
-					dkim2model.MinRSABits, dkim2model.MaxRSABits)
+					dkim2model.MinSigningRSABits, dkim2model.MaxRSABits)
 			}
 		}
 	}
@@ -646,7 +653,12 @@ func (m *DKIM2Manager) activate(ctx context.Context) error {
 	if !found || policy.ProfileID() != profile.ID() {
 		return errors.New("exact DKIM2 policy binding was not found")
 	}
+	var records []dnsupdate.ExpectedTXT
 	for _, related := range credentialsForProfile(current, profile.ID()) {
+		if !related.SigningAllowed() {
+			return errors.New("DKIM2 activation violates signing policy")
+		}
+		records = append(records, dnsupdate.ExpectedTXT{Owner: related.Selector() + "._domainkey." + domain + ".", Content: dnsRecord(related)})
 		if err := m.verifyCredential(related, domain); err != nil {
 			return err
 		}
@@ -690,6 +702,19 @@ func (m *DKIM2Manager) activate(ctx context.Context) error {
 	if m.opts.DryRun {
 		_, err = fmt.Fprintf(m.out, "dry-run: DNS verified and DKIM2 generation %d validated; no LDAP write\n", next)
 		return err
+	}
+	if m.newRotationProof == nil {
+		return errors.New("DKIM2 activation proof unavailable")
+	}
+	proof, err := m.newRotationProof(m.cfg)
+	if err != nil || proof == nil || proof.ProveAll(ctx, records) != nil {
+		return errors.New("DKIM2 activation proof failed")
+	}
+	if err := m.awaitPublication(ctx); err != nil {
+		return err
+	}
+	if err := proof.ProveAllOnce(ctx, records); err != nil {
+		return errors.New("DKIM2 final activation proof failed")
 	}
 	if err := m.publishAdministrativeSuccessor(ctx, current.Number(), candidate); err != nil {
 		return err
@@ -793,6 +818,12 @@ func (m *DKIM2Manager) algorithms() ([]dkim2model.Algorithm, error) {
 		return []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256}, nil
 	case types.DKIMKeyTypeBoth:
 		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256}, nil
+	case types.DKIMKeyTypeNISTP384:
+		return []dkim2model.Algorithm{dkim2model.AlgorithmNISTP384SHA384}, nil
+	case types.DKIMKeyTypeP384MLDSA44:
+		return []dkim2model.Algorithm{dkim2model.AlgorithmMLDSA44, dkim2model.AlgorithmNISTP384SHA384}, nil
+	case types.DKIMKeyTypeFour:
+		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256, dkim2model.AlgorithmMLDSA44, dkim2model.AlgorithmNISTP384SHA384}, nil
 	case types.DKIMKeyTypeAll:
 		return []dkim2model.Algorithm{dkim2model.AlgorithmRSASHA256, dkim2model.AlgorithmEd25519SHA256, dkim2model.AlgorithmMLDSA44}, nil
 	default:
@@ -1021,7 +1052,7 @@ func parseDNSRecord(record string) (dkim2model.Algorithm, []byte, error) {
 		return "", nil, errors.New("unsupported DKIM DNS algorithm")
 	}
 	public, err := decodeDNSPublicValue(publicValue)
-	if err != nil {
+	if err != nil || !algorithm.ValidDNSPayload(public) {
 		return "", nil, errors.New("noncanonical DKIM DNS public key")
 	}
 	return algorithm, public, nil
@@ -1113,5 +1144,41 @@ func decodeDNSPublicValue(value string) ([]byte, error) {
 func closeMaterials(materials []*dkim2model.KeyMaterial) {
 	for _, material := range materials {
 		_ = material.Close()
+	}
+}
+
+// checkSigningBinding refuses weak stored keys on resume without blocking historical reads.
+func checkSigningBinding(g *dkim2model.Generation, tenant, domain string, use dkim2model.ProfileUse) error {
+	policy, found := exactPolicy(g, tenant, domain, use)
+	if !found {
+		return dkim2model.ErrInvalid
+	}
+	credentials := credentialsForProfile(g, policy.ProfileID())
+	if len(credentials) == 0 {
+		return dkim2model.ErrInvalid
+	}
+	for _, c := range credentials {
+		if !c.SigningAllowed() {
+			return errors.New("DKIM2 candidate violates signing policy")
+		}
+	}
+	return nil
+}
+
+// awaitPublication holds the current pointer through the configured negative-cache window after first proof.
+func (m *DKIM2Manager) awaitPublication(ctx context.Context) error {
+	if m.waitPrepublication == nil || m.cfg.DKIM2.PrepublicationSeconds <= 0 {
+		return errors.New("DKIM2 prepublication interval unavailable")
+	}
+	return m.waitPrepublication(ctx, time.Duration(m.cfg.DKIM2.PrepublicationSeconds)*time.Second)
+}
+
+// waitPublicationInterval leaves a staged campaign resumable on cancellation.
+func waitPublicationInterval(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return ctx.Err()
 	}
 }

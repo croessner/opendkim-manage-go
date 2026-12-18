@@ -3,7 +3,9 @@ package dkim2model
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -17,7 +19,9 @@ import (
 
 const (
 	// DefaultRSABits is the restrictive default for newly generated RSA keys.
-	DefaultRSABits = 2048
+	DefaultRSABits = MinSigningRSABits
+	// MinSigningRSABits is local issuance policy, independent of stored keys.
+	MinSigningRSABits = 3072
 	// MinRSABits is the minimum accepted native RSA modulus size.
 	MinRSABits = 2048
 	// MaxRSABits is the maximum accepted native RSA modulus size.
@@ -44,6 +48,24 @@ func GenerateKeyPair(algorithm Algorithm, rsaBits int, random io.Reader) (*KeyPa
 		return GenerateRSAKeyPair(rsaBits, random)
 	case AlgorithmEd25519SHA256:
 		return GenerateEd25519KeyPair(random)
+	case AlgorithmNISTP384SHA384:
+		if random == nil {
+			random = rand.Reader
+		}
+		key, err := ecdsa.GenerateKey(elliptic.P384(), random)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		defer clear(der)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		return NewKeyPair(algorithm, der, spki)
 	case AlgorithmMLDSA44:
 		return GenerateMLDSA44KeyPair(random)
 	default:
@@ -53,7 +75,7 @@ func GenerateKeyPair(algorithm Algorithm, rsaBits int, random io.Reader) (*KeyPa
 
 // GenerateRSAKeyPair creates one RSA key with canonical PKCS#8 and SPKI encodings.
 func GenerateRSAKeyPair(bits int, random io.Reader) (*KeyPair, error) {
-	if bits < MinRSABits || bits > MaxRSABits || bits%8 != 0 {
+	if bits < MinSigningRSABits || bits > MaxRSABits || bits%8 != 0 {
 		return nil, ErrInvalid
 	}
 	if random == nil {
@@ -177,6 +199,12 @@ func validateKeyRelationship(algorithm Algorithm, private, public any) ([]byte, 
 			return nil, ErrInvalid
 		}
 		return bytes.Clone(typedPublic), nil
+	case *ecdsa.PrivateKey:
+		pub, ok := public.(*ecdsa.PublicKey)
+		if !ok || !typedPrivate.PublicKey.Equal(pub) {
+			return nil, ErrInvalid
+		}
+		return p384DNSBytes(algorithm, pub)
 	case *mldsa.PrivateKey:
 		return validateMLDSA44Relationship(algorithm, typedPrivate, public)
 	default:
@@ -291,8 +319,8 @@ func (*KeyPair) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, k
 func (*KeyPair) MarshalJSON() ([]byte, error) { return json.Marshal(struct{}{}) }
 
 // clearPrivateKey best-effort clears mutable private-key storage. An
-// *mldsa.PrivateKey keeps its seed and expansion inside crypto/mldsa and
-// exposes no mutable storage, so it is released rather than cleared.
+// ECDSA and ML-DSA opaque keys are released after use. Their exported
+// private DER buffers are wiped separately.
 func clearPrivateKey(key crypto.PrivateKey) {
 	switch typed := key.(type) {
 	case ed25519.PrivateKey:

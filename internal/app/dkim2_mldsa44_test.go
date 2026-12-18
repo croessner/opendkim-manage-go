@@ -76,7 +76,7 @@ func TestDKIM2CreateAllPublishesMLDSA44Credential(t *testing.T) {
 	defer repository.close()
 	var records []dnsupdate.ExpectedTXT
 	manager := testDKIM2Manager(repository, &cli.Options{
-		Create: true, Domains: []string{"example.test"}, KeyType: "all", Size: 2048, Yes: true, UpdateDNS: true,
+		Create: true, Domains: []string{"example.test"}, KeyType: "all", Size: 3072, Yes: true, UpdateDNS: true,
 	})
 	manager.dns = fakeDKIM2DNSUpdater{add: func(zone, selectorName, content, subdomain string) error {
 		if zone != "example.test" || subdomain != "" {
@@ -123,7 +123,7 @@ func TestDKIM2CreateAllPublishesMLDSA44Credential(t *testing.T) {
 func TestDKIM2AutoAllCampaignAddsMLDSA44ToEveryBinding(t *testing.T) {
 	current := extensionCampaignGeneration(t)
 	manager, repository, publisher := newMLDSA44CampaignHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "all"})
 	defer repository.close()
 
 	result, err := manager.Run()
@@ -162,7 +162,7 @@ func TestDKIM2AutoAllCampaignAddsMLDSA44ToEveryBinding(t *testing.T) {
 // campaign plans in memory without staging, DNS, TSIG, or retention.
 func TestDKIM2AutoAllCampaignDryRunPerformsNoWrites(t *testing.T) {
 	manager, repository, _ := newMLDSA44CampaignHarness(t, extensionCampaignGeneration(t),
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all", DryRun: true})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "all", DryRun: true})
 	defer repository.close()
 	manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) {
 		t.Fatal("dry-run opened DNS publisher")
@@ -189,7 +189,7 @@ func TestDKIM2AutoAllCampaignResumesStoredCandidate(t *testing.T) {
 	for _, keyType := range []string{"all", "", "both"} {
 		t.Run("keytype="+keyType, func(t *testing.T) {
 			manager, repository, publisher := newMLDSA44CampaignHarness(t, extensionCampaignGeneration(t),
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "all"})
 			defer repository.close()
 			publisher.inner.failAt = 5
 			if _, err := manager.Run(); err == nil || repository.stageCalls != 1 || repository.commitCalls != 0 {
@@ -226,7 +226,7 @@ func TestDKIM2AutoCampaignNeverDropsMLDSA44(t *testing.T) {
 				{domain: "one.example", suffix: "origin", algorithms: allAlgorithms},
 			})
 			manager, repository, publisher := newMLDSA44CampaignHarness(t, current,
-				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: keyType})
+				&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: keyType})
 			defer repository.close()
 			random := &forbiddenRandom{}
 			manager.random = random
@@ -245,7 +245,7 @@ func TestDKIM2AutoCampaignNeverDropsMLDSA44(t *testing.T) {
 // and pure ML-DSA-44 keys and publishes no composite record.
 func TestDKIM2AutoAllCampaignReplacesRetiredComposite(t *testing.T) {
 	manager, repository, publisher, _ := newRetiredCompositeHarness(t,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048, KeyType: "all"})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072, KeyType: "all"})
 	defer repository.close()
 
 	result, err := manager.Run()
@@ -270,7 +270,7 @@ func TestDKIM2DailyAutoRotatesDueMLDSA44Binding(t *testing.T) {
 		{domain: "one.example", suffix: "origin", algorithms: allAlgorithms},
 	})
 	manager, repository, publisher := newMLDSA44CampaignHarness(t, current,
-		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 2048})
+		&cli.Options{Auto: true, UpdateDNS: true, Yes: true, Size: 3072})
 	defer repository.close()
 	manager.now = func() time.Time { return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC) }
 
@@ -300,7 +300,7 @@ func TestDKIM2ManualRotationAddsMLDSA44WithKeyTypeAll(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			manager, repository, events := newRotationHarness(t, rotationGeneration(t, test.current),
-				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 2048, KeyType: test.keyType})
+				&cli.Options{Rotate: true, Domains: []string{"example.test"}, UpdateDNS: true, Yes: true, Size: 3072, KeyType: test.keyType})
 			defer repository.close()
 			publisher := &recordingRotationPublisher{inner: &fakeRotationPublisher{events: events}}
 			manager.newRotationPublisher = func(*config.Config) (dkim2RotationPublisher, error) { return publisher, nil }

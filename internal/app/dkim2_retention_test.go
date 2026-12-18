@@ -129,7 +129,7 @@ func TestAutomaticRetentionResumesExactJournalAfterUncertainDelete(t *testing.T)
 func TestAutomaticDryRunIdleNeverCreatesJournalOrDeletes(t *testing.T) {
 	current := rotationGeneration(t, []dkim2model.Algorithm{dkim2model.AlgorithmEd25519SHA256})
 	manager, repository, _ := newRotationHarness(t, current, &cli.Options{
-		Auto: true, UpdateDNS: true, DryRun: true, Yes: true, Size: 2048,
+		Auto: true, UpdateDNS: true, DryRun: true, Yes: true, Size: 3072,
 	})
 	defer repository.close()
 	manager.cfg.DKIM2.RotationEnabled = true

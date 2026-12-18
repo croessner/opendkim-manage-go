@@ -271,6 +271,11 @@ func (m *DKIM2Manager) continueAutomaticCampaign(
 	if err != nil || len(bindings) == 0 {
 		return errors.New("DKIM2 automatic campaign candidate diff is ambiguous")
 	}
+	for _, binding := range bindings {
+		if err := checkSigningBinding(candidate, binding.TenantID(), binding.Domain(), binding.Use()); err != nil {
+			return err
+		}
+	}
 	records, err := campaignExpectedRecords(candidate, bindings)
 	if err != nil {
 		return errors.New("DKIM2 automatic campaign DNS expectations are invalid")
@@ -308,6 +313,9 @@ func (m *DKIM2Manager) continueAutomaticCampaign(
 	if err := proof.ProveAll(ctx, public); err != nil {
 		return errors.New("DKIM2 automatic campaign DNS proof is pending, conflicting, or uncertain")
 	}
+	if err := m.awaitPublication(ctx); err != nil {
+		return err
+	}
 	refreshed, err := m.campaignRepository.LoadPending(ctx, prepared.CandidateNumber(), m.cfg.DKIM2.HistoryLimit)
 	if err != nil || !campaignPreparedMatches(refreshed, candidate, metadata) || refreshed.ObservedCurrent() != source.Number() {
 		if refreshed != nil {
@@ -316,7 +324,7 @@ func (m *DKIM2Manager) continueAutomaticCampaign(
 		return errors.New("DKIM2 automatic campaign changed before activation")
 	}
 	defer func() { _ = refreshed.Close() }()
-	if err := proof.ProveAll(ctx, public); err != nil {
+	if err := proof.ProveAllOnce(ctx, public); err != nil {
 		return errors.New("DKIM2 automatic campaign final DNS proof is pending or uncertain")
 	}
 	if err := m.campaignRepository.CommitCampaignAndSwitch(ctx, refreshed); err != nil {

@@ -11,7 +11,7 @@ Go 1.27 rewrite of the legacy Python `opendkim-manage` utility. The separate
 `dkim2` mode manages immutable native DKIM2 datasource generations. The
 project is distributed under the MIT license.
 
-The current prerelease is `v1.0.0-beta.16`.
+The current prerelease is `v1.0.0-beta.17`.
 
 ## Features
 
@@ -162,14 +162,22 @@ Native key material uses distinct canonical encodings:
 - Ed25519 DNS `p=` data is the raw 32-byte public key.
 - ML-DSA-44 DNS `p=` data is the raw 1312-byte FIPS 204 public-key encoding.
 
-New DKIM2 keys are `rsa-sha256`, `ed25519-sha256`, and `mldsa44`, in that
+New DKIM2 keys are `rsa-sha256`, `ed25519-sha256`, `mldsa44`, and
+`nistp384-sha384`, in that
 canonical order. A profile may contain at most one credential per algorithm
-and at most three credentials; every credential uses its own selector and
+and at most four credentials; every credential uses its own selector and
 handle, and selectors are unique across all algorithms of a profile and
 across retained history. ML-DSA-44 is covered in
 [Post-quantum ML-DSA-44](#post-quantum-ml-dsa-44); composite credentials stored
 by earlier prereleases are covered in
 [Retired post-quantum composite](#retired-post-quantum-composite).
+
+After interoperability qualification, prefer `--keytype nistp384` for new
+profiles. Use `nistp384+mldsa44` for independent parallel test keys and
+`four` for an explicit extension of existing RSA, Ed25519 and ML-DSA-44
+profiles. The historical `all` selection remains unchanged. Native RSA
+issuance defaults to 3072 bits and rejects smaller keys. Existing 2048-bit
+keys remain readable. See the [publication and migration checks](docs/specs/DKIM2-ROTATION.md#draft-11-credentials-and-publication).
 
 DKIM2 mode supports only these commands:
 
@@ -195,12 +203,12 @@ DKIM2 mode supports only these commands:
 - `--testkey` requires exactly one logical TXT RR whose algorithm and public
   key match the LDAP credential exactly.
 - `--print-dns` emits DNS-04-compatible `v=DKIM1` records with RSA
-  SubjectPublicKeyInfo, Ed25519 raw, or ML-DSA-44 raw public-key encoding. RSA proof accepts
+  SubjectPublicKeyInfo, Ed25519 raw, P-384 uncompressed, or ML-DSA-44 raw public-key encoding. RSA proof accepts
   both canonical SPKI and PKCS#1 representations of the exact stored key.
 - `--rotate --domain ... --update-dns` rotates exactly one active native
   binding with fresh keys for its current algorithm set. An explicit
   `--keytype` may extend that set and drops only a retired composite key, never
-  RSA, Ed25519, or ML-DSA-44: `--keytype both` on an Ed25519-only binding adds
+  RSA, Ed25519, P-384, or ML-DSA-44: `--keytype both` on an Ed25519-only binding adds
   RSA, `--keytype all` on a dual binding adds ML-DSA-44, and on a binding with
   a stored composite key either replaces it with fresh generatable keys,
   through the normal publication, proof, activation, and retirement
@@ -232,12 +240,12 @@ DKIM2 mode supports only these commands:
   owner-only journal resumes the exact purge plan after partial leaf-first
   deletion or restart.
 - `--auto --keytype <set> --update-dns` is the operator-run global
-  algorithm-set campaign (`<set>` is `all`, `both`, `rsa`, or `ed25519`). It rotates
+  algorithm-set campaign (`<set>` is `four`, `nistp384`, `nistp384+mldsa44`, `all`, `both`, `rsa`, or `ed25519`). It rotates
   every active native binding (`originator`, `delivery_status`,
   `ordinary_transit`), due or not, into fresh keys of exactly the requested set
   in one generation, through the same staging, TSIG publication, proof,
   activation, and retention path. The set must keep every current RSA,
-  Ed25519, and ML-DSA-44 algorithm of every binding; a request that would
+  Ed25519, P-384, and ML-DSA-44 algorithm of every binding; a request that would
   drop one fails closed before randomness or any write.
   `--auto --keytype all --update-dns --yes` is the ML-DSA-44 extension
   campaign. The only algorithm a campaign drops is the retired
@@ -353,7 +361,7 @@ tooling for imports; this application creates new native DKIM2 key material.
 ### Post-quantum ML-DSA-44
 
 DKIM2 mode generates pure FIPS 204 ML-DSA-44 credentials with the algorithm
-identifier `mldsa44`. They are requested only through `--keytype all` (or
+identifier `mldsa44`. They are available through `four`, `nistp384+mldsa44`, and `--keytype all` (or
 `global.keytype: all`), which selects `rsa-sha256`, `ed25519-sha256`, and
 `mldsa44` together; there is no ML-DSA-only key type, so every binding keeps
 classical signatures for verifiers without ML-DSA support. Legacy OpenDKIM

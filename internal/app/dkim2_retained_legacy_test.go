@@ -34,7 +34,7 @@ func TestLegacyRetentionHistoryAllowsDryRunAndPreservesMutationFences(t *testing
 	repository.history = &history
 	manager := testDKIM2Manager(repository, &cli.Options{
 		Create: true, Domains: []string{"new.example.test"}, Selectors: []string{"fresh-selector"},
-		KeyType: "ed25519", Size: 2048, DryRun: true,
+		KeyType: "ed25519", Size: 3072, DryRun: true,
 	})
 	if _, err := manager.Run(); err != nil || repository.publishes != 0 {
 		t.Fatalf("dry-run after retention failed or wrote LDAP: %v", err)
